@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>특별실 예약</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏫</text></svg>">
+<script src="config.js"></script>
+<meta charset="utf-8">
+<style>
+  :root {
+    --ink: #1f2933; --muted: #6b7785; --line: #dde3ea; --bg: #f6f8fb;
+    --free: #ffffff; --fixed: #eceff3; --booked: #dbe9ff; --booked-ink: #1d4f9c;
+    --yield: #e3f5e1; --yield-ink: #2f6b2a; --accent: #2b6cb0; --danger: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+         color: var(--ink); background: var(--bg); font-size: 15px; }
+  header { padding: 18px 20px 6px; max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .notice { color: var(--muted); font-size: 13px; margin: 0; }
+  main { max-width: 1100px; margin: 0 auto; padding: 8px 20px 40px; }
+
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+  .tab { border: 1px solid var(--line); background: #fff; padding: 8px 16px; border-radius: 999px;
+         cursor: pointer; font-size: 15px; font-family: inherit; }
+  .tab.on { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+
+  .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
+  .bar .range { font-weight: 600; font-size: 16px; min-width: 190px; text-align: center; background: #fff;
+                border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-family: inherit; }
+  .bar .range:hover { border-color: var(--accent); }
+  .bar .range::after { content: ' ▾'; color: var(--muted); font-size: 12px; }
+  .calpop { position: absolute; z-index: 5; background: #fff; border: 1px solid var(--line); border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,.15); padding: 12px; width: 280px; display: none; }
+  .calpop.show { display: block; }
+  .calhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-weight: 700; }
+  .calhead button { border: 0; background: none; font-size: 18px; cursor: pointer; padding: 2px 10px; border-radius: 6px; }
+  .calhead button:hover { background: var(--bg); }
+  .calgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; font-size: 13px; }
+  .calgrid .dow { color: var(--muted); font-size: 11px; padding: 4px 0; }
+  .calgrid .d { padding: 7px 0; border-radius: 999px; cursor: pointer; }
+  .calgrid .d:hover { background: #eef4fc; }
+  .calgrid .d.other { color: #c2c9d1; }
+  .calgrid .d.wk { background: #e3eefc; border-radius: 0; }
+  .calgrid .d.today { background: var(--accent); color: #fff; border-radius: 999px; font-weight: 700; }
+  .calgrid .d.sun { color: #d0574b; } .calgrid .d.sat { color: #4a7fc1; }
+  .rep { margin-top: 12px; background: var(--bg); border-radius: 10px; padding: 10px 12px; }
+  .rep > label:first-child { margin: 0; color: var(--ink); display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .rep .more { display: none; margin-top: 8px; }
+  .rep.on .more { display: block; }
+  .rep input[type=date] { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; font-family: inherit; font-size: 14px; }
+  .quick { display: inline-flex; gap: 4px; margin-left: 6px; }
+  .quick button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+  .skiplist { font-size: 13px; line-height: 1.6; max-height: 180px; overflow-y: auto; }
+  .btn { border: 1px solid var(--line); background: #fff; padding: 7px 12px; border-radius: 8px;
+         cursor: pointer; font-family: inherit; font-size: 14px; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.danger { color: var(--danger); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .legend { margin-left: auto; display: flex; gap: 10px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px;
+              margin-right: 4px; border: 1px solid var(--line); }
+
+  .wrap { overflow-x: auto; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; min-width: 720px; table-layout: fixed; }
+  th, td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); }
+  th:last-child, td:last-child { border-right: 0; }
+  thead th { background: #fafbfd; padding: 8px 4px; font-size: 14px; }
+  thead th.today { color: var(--accent); }
+  thead th small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; }
+  th.slot { width: 120px; text-align: left; padding: 6px 10px; font-size: 14px; background: #fafbfd; }
+  th.slot small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; line-height: 1.35; }
+  tr.after th.slot { background: #fdf8ef; }
+  tr.lunch th.slot { background: #f3f8f1; }
+  tr.first-after td, tr.first-after th { border-top: 2px solid #e2c98f; }
+
+  td.cell { height: 58px; padding: 4px; vertical-align: top; cursor: pointer; font-size: 13px; line-height: 1.3; }
+  td.cell .box { height: 100%; border-radius: 8px; padding: 5px 7px; }
+  td.free .box { color: #b0b9c3; }
+  td.free:hover .box { background: #f0f6ff; color: var(--accent); }
+  td.fixed .box { background: var(--fixed); color: #4a5561; }
+  td.booked .box { background: var(--booked); color: var(--booked-ink); }
+  td.yield .box { background: var(--yield); color: var(--yield-ink); }
+  td.past { cursor: default; }
+  td.past .box { opacity: .45; }
+  td.past.free .box { color: transparent; }
+  td.today-col { background: #fbfdff; }
+  .who { font-weight: 600; }
+  .sub { font-size: 12px; opacity: .85; }
+
+  .tab.dash { font-weight: 600; }
+  /* 현황판 */
+  .now-line { font-size: 16px; margin: 6px 0 12px; }
+  .now-line b { color: var(--accent); }
+  .now-line .clock { color: var(--muted); margin-right: 6px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; cursor: pointer; }
+  .card:hover { border-color: var(--accent); }
+  .card .rname { font-size: 18px; font-weight: 700; }
+  .card .memo { font-size: 12px; color: var(--muted); }
+  .card .status { margin: 10px 0; border-radius: 10px; padding: 12px; min-height: 64px; }
+  .card .status .lbl { font-size: 12px; opacity: .8; }
+  .card .status .big { font-size: 18px; font-weight: 700; margin-top: 2px; }
+  .card .status.booked { background: var(--booked); color: var(--booked-ink); }
+  .card .status.fixed { background: var(--fixed); color: #3c4652; }
+  .card .status.free, .card .status.yield { background: var(--yield); color: var(--yield-ink); }
+  .card .status.none { background: var(--bg); color: var(--muted); }
+  .card .next { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .chips { display: flex; gap: 3px; }
+  .chip { flex: 1; text-align: center; font-size: 10px; padding: 4px 0; border-radius: 4px; color: #5b6673;
+          background: #f3f5f8; border: 1px solid transparent; white-space: nowrap; overflow: hidden; }
+  .chip.booked { background: var(--booked); color: var(--booked-ink); }
+  .chip.fixed { background: #dfe3e8; }
+  .chip.yield, .chip.free { background: #fff; border-color: var(--line); }
+  .chip.cur { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
+  .chip.done { opacity: .45; }
+  .loading { padding: 40px; text-align: center; color: var(--muted); }
+
+  /* 팝업 */
+  .modal-bg { position: fixed; inset: 0; background: rgba(20, 30, 40, .35); display: none;
+              align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  .modal-bg.show { display: flex; }
+  .modal { background: #fff; border-radius: 14px; width: 100%; max-width: 420px; padding: 20px;
+           max-height: 92vh; overflow-y: auto; box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+  .modal h2 { font-size: 18px; margin: 0 0 4px; }
+  .modal .when { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .modal label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  .modal input[type=text], .modal input[type=password] {
+    width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 15px; font-family: inherit; }
+  .row2 { display: flex; gap: 8px; } .row2 > div { flex: 1; }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px; }
+  .checks label { margin: 0; display: inline-flex; align-items: center; gap: 4px; color: var(--ink);
+                  border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+  .info { background: var(--bg); border-radius: 10px; padding: 10px 12px; font-size: 14px; line-height: 1.5; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .err { color: var(--danger); font-size: 13px; margin-top: 10px; min-height: 1em; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0 6px; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #24313f; color: #fff;
+           padding: 10px 18px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">특별실 예약</h1>
+  <p class="notice" id="notice"></p>
+</header>
+<main>
+  <div class="tabs" id="tabs"></div>
+  <div id="dashView" style="display:none"></div>
+  <div id="weekView">
+  <div class="bar">
+    <button class="btn" id="prev">◀ 이전 주</button>
+    <span style="position:relative"><button class="range" id="range"></button><div class="calpop" id="calpop"></div></span>
+    <button class="btn" id="next">다음 주 ▶</button>
+    <button class="btn" id="thisWeek">이번 주</button>
+    <div class="legend">
+      <span><i style="background:var(--free)"></i>비어 있음</span>
+      <span><i style="background:var(--fixed)"></i>고정 배정</span>
+      <span><i style="background:var(--yield)"></i>양보됨(예약 가능)</span>
+      <span><i style="background:var(--booked)"></i>예약됨</span>
+    </div>
+  </div>
+  <div class="wrap" id="grid"><div class="loading">불러오는 중…</div></div>
+  </div>
+</main>
+
+<div class="modal-bg" id="modalBg"><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+var S = { init: null, room: null, monday: null, week: null };
+var WD = ['월', '화', '수', '목', '금'];
+
+/* ---------- 서버 호출 (구글 Apps Script API) ---------- */
+// API 주소는 config.js 에 있어요. 읽기는 GET, 쓰기는 POST(text/plain)로 보내서 브라우저 사전 확인 없이 바로 갑니다.
+var READS = ['apiStart', 'apiInit', 'apiToday', 'apiWeek'];
+function call(fn) {
+  var args = Array.prototype.slice.call(arguments, 1);
+  if (!window.API_URL || /여기에/.test(window.API_URL)) return Promise.reject(new Error('config.js 에 API 주소가 아직 없어요.'));
+  var req = READS.indexOf(fn) >= 0
+    ? fetch(window.API_URL + '?fn=' + fn + '&args=' + encodeURIComponent(JSON.stringify(args)))
+    : fetch(window.API_URL, { method: 'POST', body: JSON.stringify({ fn: fn, args: args }) });
+  return req.then(function (r) { return r.json(); }, function () {
+    throw new Error('서버에 연결하지 못했어요. 잠시 뒤 새로고침해 주세요.');
+  }).then(function (j) {
+    if (!j.ok) throw new Error(j.err || '알 수 없는 오류');
+    return j.res;
+  });
+}
+
+/* ---------- 날짜 ---------- */
+function parse(d) { var p = d.split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2])); }
+function fmt(dt) { return dt.toISOString().slice(0, 10); }
+function addDays(d, n) { var t = parse(d); t.setUTCDate(t.getUTCDate() + n); return fmt(t); }
+function mondayOf(d) {
+  var wd = parse(d).getUTCDay();           // 0=일
+  var diff = wd === 0 ? 1 : (wd === 6 ? 2 : 1 - wd); // 주말이면 다음 주 월요일
+  return addDays(d, diff);
+}
+function md(d) { var t = parse(d); return (t.getUTCMonth() + 1) + '월 ' + t.getUTCDate() + '일'; }
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  }).replace(/^'/, '');
+}
+
+/* ---------- 시작 ---------- */
+// 지난번에 받은 기본 정보로 화면 틀을 먼저 그리고, 서버 응답이 오면 바꿔 끼웁니다.
+try { var cachedInit = JSON.parse(localStorage.getItem('room-init') || 'null'); if (cachedInit) boot(cachedInit); } catch (e) {}
+call('apiStart').then(function (r) {
+  try { localStorage.setItem('room-init', JSON.stringify(r.init)); } catch (e) {}
+  boot(r.init, r.today);
+}).catch(showFatal);
+
+function boot(init, today) {
+  var first = !S.init;
+  S.init = init;
+  document.getElementById('title').textContent = init.school + ' 특별실 예약';
+  document.title = init.school + ' 특별실 예약';
+  document.getElementById('notice').textContent = init.notice;
+  if (!init.rooms.length) {
+    document.getElementById('dashView').style.display = '';
+    document.getElementById('weekView').style.display = 'none';
+    document.getElementById('dashView').innerHTML = '<div class="loading">교실이 없어요. 시트의 \'교실\' 탭을 확인해 주세요.</div>';
+    return;
+  }
+  if (first) { S.monday = mondayOf(init.today); S.room = null; }
+  renderTabs();
+  if (S.room === null) showDash(today, !today);
+}
+
+function showFatal(e) {
+  document.getElementById('dashView').innerHTML = '<div class="loading">문제가 생겼어요: ' + esc(e.message) + '</div>';
+  document.getElementById('grid').innerHTML = '<div class="loading">문제가 생겼어요: ' + esc(e.message) + '</div>';
+}
+
+function renderTabs() {
+  document.getElementById('tabs').innerHTML =
+    '<button class="tab dash' + (S.room === null ? ' on' : '') + '" data-room="">지금 현황</button>' +
+    S.init.rooms.map(function (r) {
+      return '<button class="tab' + (r === S.room ? ' on' : '') + '" data-room="' + esc(r) + '">' + esc(r) + '</button>';
+    }).join('');
+}
+document.getElementById('tabs').addEventListener('click', function (e) {
+  var b = e.target.closest('.tab'); if (!b) return;
+  var r = b.getAttribute('data-room');
+  if (!r) { S.room = null; renderTabs(); showDash(); return; }
+  openRoom(r);
+});
+function openRoom(r) {
+  S.room = r; renderTabs();
+  document.getElementById('dashView').style.display = 'none';
+  document.getElementById('weekView').style.display = '';
+  load();
+}
+
+/* ---------- 지금 현황 ---------- */
+var dashTimer = null;
+function showDash(pre, skipLoad) {
+  document.getElementById('weekView').style.display = 'none';
+  var v = document.getElementById('dashView'); v.style.display = '';
+  if (!v.innerHTML) v.innerHTML = '<div class="loading">불러오는 중…</div>';
+  if (pre) renderDash(pre); else if (!skipLoad) loadDash();
+  clearInterval(dashTimer);
+  dashTimer = setInterval(function () { if (S.room === null && !bg.classList.contains('show')) loadDash(); }, 60000);
+}
+function loadDash() {
+  call('apiToday').then(function (t) { if (S.room === null) renderDash(t); }).catch(showFatal);
+}
+function ampm(hm) {
+  var p = hm.split(':').map(Number), h = p[0];
+  return (h < 12 ? '오전 ' : '오후 ') + ((h + 11) % 12 + 1) + ':' + ('0' + p[1]).slice(-2);
+}
+function renderDash(t) {
+  S.init.today = t.date;
+  var slots = S.init.slots, now = t.now;
+  var cur = slots.filter(function (s) { return s.start && s.end && s.start <= now && now < s.end; })[0] || null;
+  var next = slots.filter(function (s) { return s.start && s.start > now; })[0] || null;
+  var di = (parse(t.date).getUTCDay() + 6) % 7;
+  var line = '<span class="clock">' + md(t.date) + ' (' + '월화수목금토일'[di] + ') ' + ampm(now) + '</span>';
+  if (t.weekend) line += '주말이에요. 교실 탭에서 다음 주 예약을 확인하세요.';
+  else if (cur) line += '지금 <b>' + esc(cur.name) + '</b> <span class="clock">(' + esc(cur.start) + '~' + esc(cur.end) + ')</span>';
+  else if (next) line += '쉬는 시간 · 다음은 <b>' + esc(next.name) + '</b> ' + esc(next.start) + ' 시작';
+  else line += '오늘 일과가 끝났어요.';
+  var h = '<div class="now-line">' + line + '</div><div class="cards">';
+  if (t.weekend) t.rooms = S.init.rooms.map(function (r) { return { room: r, cells: {} }; });
+  t.rooms.forEach(function (r) {
+    var memo = (S.init.roomMemo || {})[r.room] || '';
+    var focus = cur || next;
+    var c = focus ? (r.cells[focus.name] || { state: 'free' }) : null;
+    h += '<div class="card" data-room="' + esc(r.room) + '"><div class="rname">' + esc(r.room) + '</div>' +
+         (memo ? '<div class="memo">' + esc(memo) + '</div>' : '');
+    h += statusBox(c, cur ? '지금' : (focus ? '다음 ' + focus.name : ''), t.weekend);
+    if (cur && next) {
+      var n = r.cells[next.name] || { state: 'free' };
+      h += '<div class="next">다음 ' + esc(next.name) + ': ' + esc(shortText(n)) + '</div>';
+    }
+    if (!t.weekend) {
+      h += '<div class="chips">' + slots.map(function (s) {
+        var x = r.cells[s.name] || { state: 'free' };
+        var done = s.end && s.end <= now;
+        var tip = s.name + ' · ' + shortText(x);
+        return '<span class="chip ' + x.state + (cur && s.name === cur.name ? ' cur' : '') + (done ? ' done' : '') +
+               '" title="' + esc(tip) + '">' + esc(s.name.replace('교시', '').replace('점심', '점')) + '</span>';
+      }).join('') + '</div>';
+    }
+    h += '</div>';
+  });
+  h += '</div><p class="notice" style="margin-top:12px">카드를 누르면 그 교실의 주간 예약표로 가요. 1분마다 저절로 새로고침돼요.</p>';
+  document.getElementById('dashView').innerHTML = h;
+}
+function shortText(x) {
+  if (x.state === 'booked') return x.who + ' 사용';
+  if (x.state === 'fixed') return x.who + ' (고정)';
+  if (x.state === 'yield') return '비어 있음 (' + x.who + ' 양보)';
+  return '비어 있음';
+}
+function statusBox(c, lbl, weekend) {
+  if (weekend || !c) return '<div class="status none"><div class="lbl">' + esc(lbl) + '</div><div class="big">수업 없음</div></div>';
+  var big = c.state === 'booked' ? esc(c.who) + ' 사용 중' :
+            c.state === 'fixed' ? esc(c.who) + ' 고정 수업' :
+            c.state === 'yield' ? '비어 있음' : '비어 있음';
+  if (c.state === 'booked' && lbl !== '지금') big = esc(c.who) + ' 예약';
+  var sub = c.state === 'booked' && c.purpose ? esc(c.purpose) :
+            c.state === 'yield' ? esc(c.who) + ' 양보 · 예약 가능' :
+            c.state === 'free' ? '예약 가능' : '';
+  return '<div class="status ' + c.state + '"><div class="lbl">' + esc(lbl) + '</div><div class="big">' + big + '</div>' +
+         (sub ? '<div class="lbl">' + sub + '</div>' : '') + '</div>';
+}
+document.getElementById('dashView').addEventListener('click', function (e) {
+  var c = e.target.closest('.card'); if (!c) return;
+  S.monday = mondayOf(S.init.today);
+  openRoom(c.getAttribute('data-room'));
+});
+document.getElementById('prev').onclick = function () { S.monday = addDays(S.monday, -7); load(); };
+document.getElementById('next').onclick = function () { S.monday = addDays(S.monday, 7); load(); };
+document.getElementById('thisWeek').onclick = function () { S.monday = mondayOf(S.init.today); load(); };
+
+/* ---------- 미니 달력 (날짜 눌러 이동) ---------- */
+var calMonth = null, calpop = document.getElementById('calpop');
+document.getElementById('range').onclick = function (e) {
+  e.stopPropagation();
+  if (calpop.classList.contains('show')) { calpop.classList.remove('show'); return; }
+  calMonth = S.monday.slice(0, 7); renderCal(); calpop.classList.add('show');
+};
+document.addEventListener('click', function (e) { if (!calpop.contains(e.target)) calpop.classList.remove('show'); });
+function renderCal() {
+  var p = calMonth.split('-').map(Number);
+  var first = calMonth + '-01';
+  var start = addDays(first, -((parse(first).getUTCDay() + 6) % 7)); // 그 주 월요일부터
+  var h = '<div class="calhead"><button data-cm="-1">‹</button><span>' + p[0] + '년 ' + p[1] + '월</span><button data-cm="1">›</button></div>' +
+          '<div class="calgrid">' + ['월','화','수','목','금','토','일'].map(function (d) { return '<div class="dow">' + d + '</div>'; }).join('');
+  var fri = addDays(S.monday, 6);
+  for (var i = 0; i < 42; i++) {
+    var d = addDays(start, i);
+    if (i === 35 && d.slice(0, 7) !== calMonth) break;
+    var cls = 'd' + (d.slice(0, 7) !== calMonth ? ' other' : '') + (d >= S.monday && d <= fri ? ' wk' : '') +
+              (d === S.init.today ? ' today' : '') + (i % 7 === 6 ? ' sun' : i % 7 === 5 ? ' sat' : '');
+    h += '<div class="' + cls + '" data-d="' + d + '">' + parse(d).getUTCDate() + '</div>';
+  }
+  h += '</div><div style="text-align:right;margin-top:8px"><button class="btn" data-d="' + S.init.today + '">오늘</button></div>';
+  calpop.innerHTML = h;
+}
+calpop.addEventListener('click', function (e) {
+  e.stopPropagation();
+  var cm = e.target.getAttribute('data-cm');
+  if (cm) {
+    var p = calMonth.split('-').map(Number), t = new Date(Date.UTC(p[0], p[1] - 1 + (+cm), 1));
+    calMonth = fmt(t).slice(0, 7); renderCal(); return;
+  }
+  var d = e.target.getAttribute('data-d');
+  if (d) { S.monday = addDays(d, -((parse(d).getUTCDay() + 6) % 7)); calpop.classList.remove('show'); load(); }
+});
+
+function load() {
+  var fri = addDays(S.monday, 4);
+  document.getElementById('range').textContent = md(S.monday) + ' ~ ' + md(fri);
+  document.getElementById('grid').innerHTML = '<div class="loading">불러오는 중…</div>';
+  var want = S.room + S.monday;
+  call('apiWeek', S.room, S.monday).then(function (w) {
+    if (want !== S.room + S.monday) return; // 그새 다른 주로 넘어감
+    S.week = w; S.init.today = w.today; renderGrid();
+  }).catch(showFatal);
+}
+
+/* ---------- 칸 상태 계산 ---------- */
+function cellInfo(date, slot) {
+  var di = S.week.dates.indexOf(date);
+  var fixedText = (S.week.fixed[slot] || [])[di] || '';
+  var recs = S.week.bookings.filter(function (b) { return b.date === date && b.slot === slot; });
+  var booking = recs.filter(function (b) { return b.type === '예약'; })[0] || null;
+  var yieldRec = fixedText ? (recs.filter(function (b) { return b.type === '양보'; })[0] || null) : null;
+  var state = booking ? 'booked' : (fixedText ? (yieldRec ? 'yield' : 'fixed') : 'free');
+  return { date: date, slot: slot, fixedText: fixedText, booking: booking, yieldRec: yieldRec,
+           state: state, past: date < S.init.today };
+}
+function available(c) { return !c.past && (c.state === 'free' || c.state === 'yield'); }
+
+function renderGrid() {
+  var dates = S.week.dates, today = S.init.today;
+  var h = '<table><thead><tr><th class="slot"></th>';
+  dates.forEach(function (d, i) {
+    h += '<th class="' + (d === today ? 'today' : '') + '">' + WD[i] + '<small>' + md(d) + (d === today ? ' · 오늘' : '') + '</small></th>';
+  });
+  h += '</tr></thead><tbody>';
+  var seenAfter = false;
+  S.init.slots.forEach(function (s) {
+    var after = s.kind === '방과후';
+    var cls = after ? 'after' + (!seenAfter ? ' first-after' : '') : '';
+    if (after) seenAfter = true;
+    var time = s.time.split('/').map(function (t) { return esc(t.trim()); }).join('<br>');
+    if (s.kind === '점심') cls += ' lunch';
+    h += '<tr class="' + cls + '"><th class="slot">' + esc(s.name) + '<small>' + time + '</small></th>';
+    dates.forEach(function (d) {
+      var c = cellInfo(d, s.name);
+      h += '<td class="cell ' + c.state + (c.past ? ' past' : '') + (d === today ? ' today-col' : '') +
+           '" data-date="' + d + '" data-slot="' + esc(s.name) + '"><div class="box">' + cellHtml(c) + '</div></td>';
+    });
+    h += '</tr>';
+  });
+  h += '</tbody></table>';
+  document.getElementById('grid').innerHTML = h;
+}
+
+function cellHtml(c) {
+  if (c.state === 'booked') {
+    var b = c.booking;
+    return '<div class="who">' + (b.series ? '<span title="반복 예약">🔁 </span>' : '') + esc(b.cls ? b.cls + ' ' : '') + esc(b.name) + '</div>' +
+      (b.purpose ? '<div class="sub">' + esc(b.purpose) + '</div>' : '');
+  }
+  if (c.state === 'fixed') return '<div class="who">' + esc(c.fixedText) + '</div><div class="sub">고정</div>';
+  if (c.state === 'yield') return '<div class="who">비어 있음</div><div class="sub">' + esc(c.fixedText) + ' 양보</div>';
+  return c.past ? '' : '+ 예약';
+}
+
+/* ---------- 칸 누르기 ---------- */
+document.getElementById('grid').addEventListener('click', function (e) {
+  var td = e.target.closest('td.cell'); if (!td) return;
+  var c = cellInfo(td.getAttribute('data-date'), td.getAttribute('data-slot'));
+  if (c.past && c.state === 'free') return;
+  openCell(c);
+});
+
+function slotTime(name) {
+  var s = S.init.slots.filter(function (x) { return x.name === name; })[0];
+  return s ? s.time : '';
+}
+function header(c) {
+  var di = S.week.dates.indexOf(c.date);
+  return '<h2>' + esc(S.room) + ' · ' + esc(c.slot) + '</h2><div class="when">' + md(c.date) + ' (' + WD[di] + ') ' + esc(slotTime(c.slot)) + '</div>';
+}
+
+function openCell(c) {
+  var h = header(c);
+  if (c.state === 'booked') {
+    var b = c.booking;
+    h += '<div class="info"><b>' + esc(b.cls) + ' ' + esc(b.name) + '</b> 선생님 예약' +
+         (b.purpose ? '<br>용도: ' + esc(b.purpose) : '') +
+         (c.yieldRec ? '<br><span class="hint">' + esc(c.fixedText) + ' 고정 시간을 ' + esc(c.yieldRec.name) + ' 선생님이 양보한 칸이에요.</span>' : '') + '</div>';
+    if (b.series) h += '<div class="hint" style="margin-top:6px">🔁 매주 반복 예약이에요.</div>';
+    if (!c.past) h += cancelForm(b.id, '예약 취소', false, b.series);
+    return openModal(h, c);
+  }
+  if (c.state === 'fixed') {
+    h += '<div class="info"><b>' + esc(c.fixedText) + '</b> 고정 배정 시간이에요.</div>';
+    if (!c.past) {
+      h += '<hr><p style="margin:8px 0 0;font-weight:600">이날 안 쓰시나요? 양보해 주세요</p>' +
+           '<div class="hint">양보하면 다른 선생님이 이 시간을 예약할 수 있어요. 이날 하루만 해당돼요.</div>' +
+           '<label>함께 양보할 시간</label>' + slotChecks(c, function (x) { return x.state === 'fixed' && !x.past; }) +
+           '<div class="row2"><div><label>이름</label><input type="text" id="f-name" maxlength="20"></div>' +
+           '<div><label>비밀번호 4자리</label><input type="password" id="f-pw" inputmode="numeric" maxlength="4"></div></div>' +
+           '<div class="err" id="err"></div><div class="actions"><button class="btn" data-close>닫기</button>' +
+           '<button class="btn primary" id="doYield">양보하기</button></div>';
+    }
+    return openModal(h, c);
+  }
+  // 비어 있음 또는 양보됨
+  if (c.state === 'yield') {
+    h += '<div class="info">' + esc(c.fixedText) + ' 고정 시간을 <b>' + esc(c.yieldRec.name) + '</b> 선생님이 양보했어요. 예약할 수 있어요.</div>';
+  }
+  if (c.past) return openModal(h, c);
+  h += '<label>예약할 시간 (여러 개 고를 수 있어요)</label>' + slotChecks(c, available) +
+       '<div class="row2"><div><label>이름</label><input type="text" id="f-name" maxlength="20" placeholder="홍길동"></div>' +
+       '<div><label>학년반</label><input type="text" id="f-cls" maxlength="20" placeholder="5-2"></div></div>' +
+       '<label>용도 (선택)</label><input type="text" id="f-purpose" maxlength="60" placeholder="예: 코딩 수업, 발명 동아리">' +
+       '<label>비밀번호 4자리 (취소할 때 써요)</label><input type="password" id="f-pw" inputmode="numeric" maxlength="4">' +
+       '<div class="rep" id="rep"><label><input type="checkbox" id="f-rep"> 매주 ' + WD[S.week.dates.indexOf(c.date)] + '요일 반복</label>' +
+       '<div class="more"><label>끝나는 날</label><input type="date" id="f-until" min="' + c.date + '" value="' + addDays(c.date, 28) + '">' +
+       '<span class="quick"><button type="button" data-weeks="4">4주</button><button type="button" data-weeks="8">8주</button><button type="button" data-weeks="16">16주</button></span>' +
+       '<div class="hint">이미 차 있는 날은 건너뛰고 나머지만 예약해요.</div></div></div>' +
+       '<div class="err" id="err"></div><div class="actions"><button class="btn" data-close>닫기</button>' +
+       '<button class="btn primary" id="doBook">예약하기</button></div>';
+  if (c.state === 'yield') h += cancelForm(c.yieldRec.id, '양보 철회', true);
+  openModal(h, c);
+}
+
+function slotChecks(c, ok) {
+  var html = '<div class="checks">';
+  S.init.slots.forEach(function (s) {
+    var x = cellInfo(c.date, s.name);
+    if (!ok(x)) return;
+    html += '<label><input type="checkbox" name="slot" value="' + esc(s.name) + '"' + (s.name === c.slot ? ' checked' : '') + '>' + esc(s.name) + '</label>';
+  });
+  return html + '</div>';
+}
+
+function cancelForm(id, label, small, series) {
+  return '<hr>' + (small ? '<div class="hint">양보한 선생님이라면 여기서 되돌릴 수 있어요.</div>' : '') +
+    (series ? '<div class="checks" style="margin-top:6px"><label><input type="checkbox" id="c-all"> 반복 예약 전체 취소 (오늘 이후 모두)</label></div>' : '') +
+    '<label>비밀번호 4자리 (관리자 비밀번호도 돼요)</label>' +
+    '<div class="row2"><div><input type="password" id="c-pw" maxlength="20"></div>' +
+    '<div style="flex:0"><button class="btn danger" id="doCancel" data-id="' + esc(id) + '">' + label + '</button></div></div>' +
+    '<div class="err" id="cerr"></div>' + (small ? '' : '<div class="actions"><button class="btn" data-close>닫기</button></div>');
+}
+
+/* ---------- 팝업 ---------- */
+var bg = document.getElementById('modalBg'), modal = document.getElementById('modal'), current = null;
+function openModal(html, c) {
+  current = c;
+  if (!/data-close/.test(html)) html += '<div class="actions"><button class="btn" data-close>닫기</button></div>';
+  modal.innerHTML = html; bg.classList.add('show');
+  var first = modal.querySelector('#f-name'); if (first) first.focus();
+}
+function closeModal() { bg.classList.remove('show'); current = null; }
+bg.addEventListener('click', function (e) { if (e.target === bg || e.target.hasAttribute('data-close')) closeModal(); });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
+
+function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
+function checked() { return Array.prototype.map.call(modal.querySelectorAll('input[name=slot]:checked'), function (x) { return x.value; }); }
+
+modal.addEventListener('click', function (e) {
+  var t = e.target;
+  if (t.id === 'f-rep') document.getElementById('rep').classList.toggle('on', t.checked);
+  if (t.hasAttribute('data-weeks')) document.getElementById('f-until').value = addDays(current.date, 7 * (+t.getAttribute('data-weeks') - 1));
+  if (t.id === 'doBook') {
+    var rep = document.getElementById('f-rep').checked;
+    if (rep && !val('f-until')) { document.getElementById('err').textContent = '끝나는 날을 골라 주세요.'; return; }
+    submit(t, 'err', 'apiBook', { room: S.room, date: current.date, slots: checked(),
+      name: val('f-name'), cls: val('f-cls'), purpose: val('f-purpose'), pw: val('f-pw'),
+      repeatUntil: rep ? val('f-until') : '' }, '예약했어요');
+  }
+  if (t.id === 'doYield') submit(t, 'err', 'apiYield', { room: S.room, date: current.date, slots: checked(),
+    name: val('f-name'), pw: val('f-pw') }, '양보했어요. 고마워요!');
+  if (t.id === 'doCancel') {
+    if (!val('c-pw')) { document.getElementById('cerr').textContent = '비밀번호를 적어 주세요.'; return; }
+    var all = document.getElementById('c-all');
+    submit(t, 'cerr', 'apiCancel', t.getAttribute('data-id'), val('c-pw'), !!(all && all.checked), '취소했어요');
+  }
+});
+
+function submit(btn, errId) {
+  var args = Array.prototype.slice.call(arguments, 2);
+  var msg = args.pop();
+  var err = document.getElementById(errId);
+  var first = args[1];
+  if (first && first.slots) {
+    if (!first.slots.length) { err.textContent = '시간을 하나 이상 골라 주세요.'; return; }
+    if (!first.name) { err.textContent = '이름을 적어 주세요.'; return; }
+    if (!/^\d{4}$/.test(first.pw)) { err.textContent = '비밀번호는 숫자 4자리예요.'; return; }
+  }
+  btn.disabled = true; err.textContent = '';
+  call.apply(null, args).then(function (res) {
+    if (res && res.skipped && res.skipped.length) {
+      modal.innerHTML = '<h2>' + res.count + '칸 예약했어요</h2><div class="when">아래 ' + res.skipped.length + '칸은 이미 차 있어서 건너뛰었어요.</div>' +
+        '<div class="info skiplist">' + res.skipped.map(function (k) {
+          return md(k.date) + ' ' + esc(k.slot) + ' · ' + esc(k.reason);
+        }).join('<br>') + '</div><div class="actions"><button class="btn primary" data-close>확인</button></div>';
+      load(); return;
+    }
+    closeModal(); toast(res && res.count > 1 ? msg + ' (' + res.count + '칸)' : msg); load();
+  }).catch(function (e) { btn.disabled = false; err.textContent = e.message; });
+}
+
+function toast(m) {
+  var t = document.getElementById('toast'); t.textContent = m; t.classList.add('show');
+  setTimeout(function () { t.classList.remove('show'); }, 2200);
+}
+</script>
+</body>
+</html>
