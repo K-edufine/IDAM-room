@@ -176,7 +176,7 @@ var WD = ['월', '화', '수', '목', '금'];
 
 /* ---------- 서버 호출 (구글 Apps Script API) ---------- */
 // API 주소는 config.js 에 있어요. 읽기는 GET, 쓰기는 POST(text/plain)로 보내서 브라우저 사전 확인 없이 바로 갑니다.
-var READS = ['apiStart', 'apiInit', 'apiToday', 'apiWeek'];
+var READS = ['apiStart', 'apiInit', 'apiToday', 'apiWeek', 'apiWeeks'];
 function call(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
   if (!window.API_URL || /여기에/.test(window.API_URL)) return Promise.reject(new Error('config.js 에 API 주소가 아직 없어요.'));
@@ -210,13 +210,42 @@ function esc(s) {
 
 /* ---------- 시작 ---------- */
 // 지난번에 받은 기본 정보로 화면 틀을 먼저 그리고, 서버 응답이 오면 바꿔 끼웁니다.
-try { var cachedInit = JSON.parse(localStorage.getItem('room-init') || 'null'); if (cachedInit) boot(cachedInit); } catch (e) {}
+// 지난번 응답을 저장해 두었다가 먼저 보여 주고(바로 뜸), 새 응답이 오면 바꿔 끼웁니다.
+var WEEKS = {}; // '교실|월요일' → 주간 데이터
+var fresh = {}; // 이번에 서버에서 새로 받은 것
+try {
+  var saved = JSON.parse(localStorage.getItem('room-start') || 'null');
+  if (saved && saved.init) {
+    Object.keys(saved.weeks || {}).forEach(function (r) { WEEKS[r + '|' + saved.monday] = saved.weeks[r]; });
+    boot(saved.init, saved.today, true);
+  }
+} catch (e) {}
 call('apiStart').then(function (r) {
-  try { localStorage.setItem('room-init', JSON.stringify(r.init)); } catch (e) {}
+  try { localStorage.setItem('room-start', JSON.stringify(r)); } catch (e) {}
+  Object.keys(r.weeks || {}).forEach(function (room) { WEEKS[room + '|' + r.monday] = r.weeks[room]; fresh[room + '|' + r.monday] = 1; });
   boot(r.init, r.today);
+  if (S.room !== null) load();
+  prefetch();
 }).catch(showFatal);
 
-function boot(init, today) {
+/** 앞뒤 주를 미리 받아 두기 (한 번의 호출로) */
+function prefetch() {
+  if (!S.init) return;
+  var list = [];
+  var rooms = S.room ? [S.room] : S.init.rooms;
+  rooms.forEach(function (r) {
+    [-7, 7].forEach(function (n) {
+      var m = addDays(S.monday, n);
+      if (!fresh[r + '|' + m]) list.push([r, m]);
+    });
+  });
+  if (!list.length) return;
+  call('apiWeeks', list).then(function (arr) {
+    arr.forEach(function (w, i) { var k = list[i][0] + '|' + list[i][1]; WEEKS[k] = w; fresh[k] = 1; });
+  }).catch(function () {});
+}
+
+function boot(init, today, stale) {
   var first = !S.init;
   S.init = init;
   document.getElementById('title').textContent = init.school + ' 특별실 예약';
@@ -230,7 +259,8 @@ function boot(init, today) {
   }
   if (first) { S.monday = mondayOf(init.today); S.room = null; }
   renderTabs();
-  if (S.room === null) showDash(today, !today);
+  if (S.room === null) showDash(stale && today && today.date !== kstNow().date ? null : today, true);
+  document.getElementById('notice').textContent = stale ? '최신 정보로 바꾸는 중…' : init.notice;
 }
 
 function showFatal(e) {
@@ -275,9 +305,13 @@ function ampm(hm) {
   var p = hm.split(':').map(Number), h = p[0];
   return (h < 12 ? '오전 ' : '오후 ') + ((h + 11) % 12 + 1) + ':' + ('0' + p[1]).slice(-2);
 }
+function kstNow() {
+  var s = new Date(Date.now() + 9 * 3600e3).toISOString();
+  return { date: s.slice(0, 10), hm: s.slice(11, 16) };
+}
 function renderDash(t) {
   S.init.today = t.date;
-  var slots = S.init.slots, now = t.now;
+  var slots = S.init.slots, now = t.date === kstNow().date ? kstNow().hm : t.now; // 시계는 내 기기 기준으로 계속 맞춤
   var cur = slots.filter(function (s) { return s.start && s.end && s.start <= now && now < s.end; })[0] || null;
   var next = slots.filter(function (s) { return s.start && s.start > now; })[0] || null;
   var di = (parse(t.date).getUTCDay() + 6) % 7;
@@ -376,14 +410,17 @@ calpop.addEventListener('click', function (e) {
   if (d) { S.monday = addDays(d, -((parse(d).getUTCDay() + 6) % 7)); calpop.classList.remove('show'); load(); }
 });
 
-function load() {
+function load(force) {
   var fri = addDays(S.monday, 4);
   document.getElementById('range').textContent = md(S.monday) + ' ~ ' + md(fri);
-  document.getElementById('grid').innerHTML = '<div class="loading">불러오는 중…</div>';
-  var want = S.room + S.monday;
+  var key = S.room + '|' + S.monday;
+  if (WEEKS[key]) { S.week = WEEKS[key]; renderGrid(); }   // 받아 둔 게 있으면 바로 그림
+  else document.getElementById('grid').innerHTML = '<div class="loading">불러오는 중…</div>';
+  if (fresh[key] && !force) { prefetch(); return; }      // 방금 받은 거면 다시 안 부름
   call('apiWeek', S.room, S.monday).then(function (w) {
-    if (want !== S.room + S.monday) return; // 그새 다른 주로 넘어감
-    S.week = w; S.init.today = w.today; renderGrid();
+    WEEKS[key] = w; fresh[key] = 1;
+    if (key !== S.room + '|' + S.monday) return;           // 그새 다른 주로 넘어감
+    S.week = w; S.init.today = w.today; renderGrid(); prefetch();
   }).catch(showFatal);
 }
 
@@ -569,9 +606,9 @@ function submit(btn, errId) {
         '<div class="info skiplist">' + res.skipped.map(function (k) {
           return md(k.date) + ' ' + esc(k.slot) + ' · ' + esc(k.reason);
         }).join('<br>') + '</div><div class="actions"><button class="btn primary" data-close>확인</button></div>';
-      load(); return;
+      fresh = {}; load(true); return;
     }
-    closeModal(); toast(res && res.count > 1 ? msg + ' (' + res.count + '칸)' : msg); load();
+    closeModal(); toast(res && res.count > 1 ? msg + ' (' + res.count + '칸)' : msg); fresh = {}; load(true);
   }).catch(function (e) { btn.disabled = false; err.textContent = e.message; });
 }
 

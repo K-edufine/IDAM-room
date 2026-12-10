@@ -27,11 +27,12 @@ var API_ = {
   apiInit: function () { return apiInit(); },
   apiToday: function () { return apiToday(); },
   apiWeek: function (room, monday) { return apiWeek(room, monday); },
+  apiWeeks: function (list) { return apiWeeks(list); },
   apiBook: function (req) { return apiBook(req); },
   apiYield: function (req) { return apiYield(req); },
   apiCancel: function (id, pw, all) { return apiCancel(id, pw, all); }
 };
-var READ_ONLY_ = ['apiStart', 'apiInit', 'apiToday', 'apiWeek'];
+var READ_ONLY_ = ['apiStart', 'apiInit', 'apiToday', 'apiWeek', 'apiWeeks'];
 
 /** 읽기: ?fn=apiWeek&args=["AI교실","2026-12-14"] */
 function doGet(e) {
@@ -65,7 +66,22 @@ function json_(obj) {
 
 /** 첫 화면: 기본 정보와 지금 현황을 한 번에 (호출 1회) */
 function apiStart() {
-  return { init: apiInit(), today: apiToday() };
+  var init = apiInit();
+  var monday = mondayOf_(init.today);
+  var weeks = {};
+  init.rooms.forEach(function (r) { weeks[r] = apiWeek(r, monday); });
+  return { init: init, today: apiToday(), monday: monday, weeks: weeks };
+}
+
+/** 여러 교실·여러 주를 한 번에: [[교실, 월요일], ...] */
+function apiWeeks(list) {
+  return (list || []).slice(0, 12).map(function (x) { return apiWeek(x[0], x[1]); });
+}
+
+function mondayOf_(date) {
+  var p = date.split('-').map(Number);
+  var wd = new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();
+  return addDays_(date, wd === 0 ? 1 : wd === 6 ? 2 : 1 - wd);
 }
 
 /** 첫 화면에 필요한 정보: 학교 이름, 교실 목록, 시간 칸 목록, 오늘 날짜 */
@@ -277,6 +293,11 @@ function setup() {
     ['발명공작실', 'O', '']
   ], [160, 60, 300]);
 
+  // 예전 버전으로 만든 시간칸 탭(시작·끝 열 없음)은 새 기본값으로 바꿉니다
+  var oldSlots = ss.getSheetByName(SHEET.SLOTS);
+  if (oldSlots && String(oldSlots.getRange(1, 4).getValue()).trim() !== '시작') {
+    oldSlots.setName(SHEET.SLOTS + '_예전_' + Utilities.formatDate(new Date(), TZ, 'MMdd_HHmm'));
+  }
   makeSheet_(SHEET.SLOTS, [
     ['시간칸', '시간(화면 표시)', '구분', '시작', '끝'],
     ['1교시', '09:00~09:40', '수업', '09:00', '09:40'],
@@ -313,6 +334,12 @@ function setup() {
     makeSheet_(SHEET.BOOKINGS, [BOOKING_HEADER], [110, 100, 100, 70, 60, 80, 80, 200, 120, 130, 90]);
     var sh = ss.getSheetByName(SHEET.BOOKINGS);
     sh.getRange('A:K').setNumberFormat('@'); // 날짜가 자동 변환되지 않게 글자로 저장
+  } else {
+    var bsh = ss.getSheetByName(SHEET.BOOKINGS);
+    if (String(bsh.getRange(1, 11).getValue()).trim() !== '반복묶음') {
+      bsh.getRange(1, 11).setValue('반복묶음').setFontWeight('bold').setBackground('#e8eef7');
+      bsh.getRange('K:K').setNumberFormat('@');
+    }
   }
 
   var first = ss.getSheets()[0];
