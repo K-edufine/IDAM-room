@@ -350,6 +350,95 @@ function setup() {
   SpreadsheetApp.getActive().toast('준비 끝! 이제 배포 → 새 배포 → 웹 앱으로 API 주소를 만드세요.', '특별실 예약', 10);
 }
 
+/**
+ * 2026학년도 특별실 시간표 넣기 (관리자가 한 번 실행)
+ * - 교실 탭에 없는 교실만 추가합니다. (AI교실·발명공작실은 그대로)
+ * - 고정시간표 탭에서 비어 있는 칸만 채웁니다. 이미 적힌 칸은 덮어쓰지 않아요.
+ * - 넣은 뒤에도 고정시간표 탭에서 언제든 고치거나 지울 수 있어요.
+ */
+var TIMETABLE_2026 = {
+  // 교실: { 시간칸: [월, 화, 수, 목, 금] }
+  '체육관(미소관)': {
+    '1교시': ['6-2', '5-4', '5-2', '2-2', '2-3'],
+    '2교시': ['3-2', '6-4', '5-1', '5-1', '1-2'],
+    '3교시': ['3-1', '6-3', '1-1', '5-2', '4-1'],
+    '4교시': ['2-1', '6-2', '5-3', '5-3', '4-2'],
+    '5교시': ['3-3', '6-1', '6-1', '5-4', '4-3'],
+    '6교시': ['6-3', '배드민턴', '', '농구', '6-4']
+  },
+  '건강체력교실(4층)': {
+    '1교시': ['', '', '3-1', '6-4', '2-1'],
+    '2교시': ['4-2', '5-2', '3-2', '6-3', '2-2'],
+    '3교시': ['4-3', '5-3', '4-1', '6-2', '2-3'],
+    '4교시': ['1-1', '5-1', '3-3', '6-1', '1-2']
+  },
+  '건강체력교실(5층)': {
+    '1교시': ['5-4', '1-1', '6-2', '2-1', '3-1'],
+    '2교시': ['5-3', '1-2', '6-1', '2-2', '3-2'],
+    '3교시': ['5-1', '4-3', '6-3', '2-3', '3-3'],
+    '4교시': ['5-2', '4-2', '6-4', '4-1', ''],
+    '6교시': ['', '', '방송댄스', '', '']
+  },
+  '독서나눔실': {
+    '1교시': ['4-1', '4-3', '6-4', '3-3', '5-1'],
+    '2교시': ['1-1', '2-1', '6-2', '3-2', '5-2'],
+    '3교시': ['1-2', '2-2', '6-1', '3-1', '5-3'],
+    '4교시': ['4-2', '2-3', '6-3', '', '5-4']
+  },
+  '컴퓨터실': {
+    '1교시': ['3-2', '4-2', '6-3', '5-4', '1학년'],
+    '2교시': ['3-1', '4-3', '6-4', '5-2', '2학년'],
+    '3교시': ['3-3', '', '', '5-3', '6-1'],
+    '4교시': ['4-1', '', '', '5-1', '6-2'],
+    '6교시': ['컴퓨터', '', '컴퓨터', '', '컴퓨터']
+  },
+  '발명 동아리실': {} // 고정 시간 없음
+};
+
+function addRooms2026() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var rsh = sheet_(SHEET.ROOMS);
+  var fsh = sheet_(SHEET.FIXED);
+
+  // 1) 교실 탭: 없는 교실만 아래에 추가
+  var haveRooms = rsh.getDataRange().getValues().slice(1).map(function (r) { return String(r[0]).trim(); });
+  var newRooms = Object.keys(TIMETABLE_2026).filter(function (r) { return haveRooms.indexOf(r) < 0; });
+  if (newRooms.length) {
+    rsh.getRange(rsh.getLastRow() + 1, 1, newRooms.length, 3).setNumberFormat('@')
+      .setValues(newRooms.map(function (r) { return [r, 'O', '']; }));
+  }
+
+  // 2) 고정시간표 탭: 교실×수업 시간칸 줄이 없으면 만들고, 빈 칸만 채움
+  var slots = getSlots_().filter(function (s) { return s.kind === '수업'; }).map(function (s) { return s.name; });
+  var v = fsh.getDataRange().getValues();
+  var rowOf = {};
+  for (var i = 1; i < v.length; i++) rowOf[String(v[i][0]).trim() + '|' + String(v[i][1]).trim()] = i + 1;
+
+  var filled = 0, skipped = 0;
+  Object.keys(TIMETABLE_2026).forEach(function (room) {
+    slots.forEach(function (slot) {
+      var want = TIMETABLE_2026[room][slot] || ['', '', '', '', ''];
+      var row = rowOf[room + '|' + slot];
+      if (!row) {
+        row = fsh.getLastRow() + 1;
+        fsh.getRange(row, 1, 1, 7).setNumberFormat('@').setValues([[room, slot, '', '', '', '', '']]);
+        rowOf[room + '|' + slot] = row;
+      }
+      var cur = fsh.getRange(row, 3, 1, 5).getValues()[0];
+      var next = cur.map(function (c, d) {
+        if (String(c).trim()) { if (want[d] && String(c).trim() !== want[d]) skipped++; return c; }
+        if (want[d]) { filled++; return want[d]; }
+        return c;
+      });
+      fsh.getRange(row, 3, 1, 5).setNumberFormat('@').setValues([next]);
+    });
+  });
+
+  clearCache();
+  ss.toast('교실 ' + newRooms.length + '곳 추가, 고정 칸 ' + filled + '개 입력' +
+    (skipped ? ', 이미 다른 값이 있어 건너뛴 칸 ' + skipped + '개' : ''), '특별실 예약', 10);
+}
+
 /** 오래된 예약 정리(선택): 기본 1년 지난 기록을 지웁니다. */
 function cleanupOld() {
   var limit = Utilities.formatDate(new Date(Date.now() - 365 * 864e5), TZ, 'yyyy-MM-dd');
