@@ -99,3 +99,13 @@ AI교실, 발명공작실 같은 특별실을 선생님들이 링크 하나로 �
 - **새 버전 Code.gs로 바꾼 뒤**: `setup`을 한 번 실행하세요. 예전 형식의 `시간칸` 탭은 `시간칸_예전_날짜`로 이름이 바뀌어 남고, 새 시간칸(점심·4교시 분리, 시작·끝 열)이 만들어져요. 확인 후 예전 탭은 지워도 돼요.
 - **코드를 고쳤는데 반영 안 됨**: Apps Script **배포 → 배포 관리 → ✏️ → 버전: 새 버전**으로 다시 배포해야 해요. (이렇게 하면 URL은 그대로)
 - **예약 기록이 너무 많아짐**: Apps Script에서 `cleanupOld` 실행 → 1년 지난 기록 삭제.
+
+## 학교 망에서 github.io가 안 열릴 때: 웹 앱 주소로 쓰기
+Apps Script 웹 앱 주소(…/exec) 하나로 화면까지 열 수 있어요.
+1. Apps Script 편집기 왼쪽 **파일 ＋ → HTML** → 이름 `Index` → 저장소의 `apps-script/Index.html` 내용을 붙여 넣고 저장
+2. `Code.gs`도 새 내용으로 교체
+3. 배포 → 배포 관리 → 연필 → 버전 '새 버전' → 배포
+4. 웹 앱 주소(config.js에 적힌 …/exec 주소)를 열면 예약 화면이 나와요. 선생님들께는 이 주소를 안내하면 돼요.
+
+`apps-script/Index.html`은 `index.html`에서 config.js 줄만 뺀 사본이에요. 화면을 고치면 `sed '/<script src="config.js"><\/script>/d' index.html > apps-script/Index.html` 로 다시 만들어 주세요.
+

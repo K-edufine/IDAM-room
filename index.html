@@ -193,6 +193,16 @@ var WD = ['월', '화', '수', '목', '금'];
 var READS = ['apiStart', 'apiInit', 'apiToday', 'apiWeek', 'apiWeeks'];
 function call(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
+  // 구글 Apps Script 웹 앱 주소로 열었을 때: 같은 서버를 바로 부름 (config.js 필요 없음)
+  if (window.google && google.script && google.script.run) {
+    return new Promise(function (ok, no) {
+      google.script.run.withSuccessHandler(function (j) {
+        if (!j || !j.ok) no(new Error((j && j.err) || '알 수 없는 오류')); else ok(j.res);
+      }).withFailureHandler(function (e) {
+        no(new Error('서버에 연결하지 못했어요. 잠시 뒤 새로고침해 주세요.'));
+      }).rpc(fn, args);
+    });
+  }
   if (!window.API_URL || /여기에/.test(window.API_URL)) return Promise.reject(new Error('config.js 에 API 주소가 아직 없어요.'));
   var req = READS.indexOf(fn) >= 0
     ? fetch(window.API_URL + '?fn=' + fn + '&args=' + encodeURIComponent(JSON.stringify(args)))
