@@ -224,9 +224,11 @@ function apiBook(req) {
         });
         var c = resolveCell_(cfg, (fixed[slot] || [])[dayIdx] || '', same, date, now);
         var reason = '';
+        var gradeOk = c.grade && req.cls.indexOf(c.grade + '-') === 0;
         if (c.state === 'booked') reason = c.booking.name + ' 예약';
-        else if (c.state === 'pending') reason = c.fixedText + ' 고정(확정 전)';
-        else if (c.state === 'fixed') reason = c.fixedText + ' 고정';
+        else if ((c.state === 'pending' || c.state === 'fixed') && gradeOk) reason = '';
+        else if (c.state === 'pending') reason = c.grade ? c.fixedText + ' 우선(마감 전에는 ' + c.fixedText + ' 반만)' : c.fixedText + ' 고정(확정 전)';
+        else if (c.state === 'fixed') reason = c.grade ? c.fixedText + ' 우선' : c.fixedText + ' 고정';
         if (reason) skipped.push({ date: date, slot: slot, reason: reason });
         else ok.push({ date: date, slot: slot });
       });
@@ -269,6 +271,7 @@ function apiYield(req) {
       if (!(fixed[slot] && fixed[slot][dayIdx])) throw new Error(slot + '은(는) 고정 시간이 아니에요.');
       var same = all.filter(function (b) { return b.room === req.room && b.date === req.date && b.slot === slot; });
       var c = resolveCell_(cfg, fixed[slot][dayIdx], same, req.date, now);
+      if (c.grade) throw new Error(slot + '은(는) ' + c.fixedText + ' 칸이라 양보할 필요 없어요. 아무도 예약하지 않으면 마감 뒤 저절로 풀려요.');
       if (c.yieldRec) throw new Error(slot + '은(는) 이미 양보되어 있어요.');
       if (c.state !== 'fixed' && c.state !== 'pending') throw new Error(slot + '은(는) 이미 풀린 칸이에요. 새로고침해 주세요.');
     });
@@ -341,6 +344,7 @@ function apiConfirm(req) {
       var fx = (fixed[x.slot] || [])[dayIndex_(x.date)] || '';
       var same = all.filter(function (b) { return b.room === req.room && b.date === x.date && b.slot === x.slot; });
       var c = resolveCell_(cfg, fx, same, x.date, now);
+      if (c.grade) throw new Error(x.slot + '은(는) ' + c.fixedText + ' 칸이라 확정 대신 반 이름으로 예약해 주세요.');
       if (c.state !== 'pending') {
         throw new Error(x.date.slice(5) + ' ' + x.slot + '은(는) 확정할 수 있는 칸이 아니에요' +
           (c.released ? ' (마감이 지나 풀렸어요. 비어 있으면 그냥 예약하세요)' : '') + '.');
@@ -443,7 +447,7 @@ function apiBulk(req) {
       var c = resolveCell_(cfg, fx, same, x.date, now);
       var why = '';
       if (!matchCls_(fx, req.cls)) why = '우리 반 고정 칸이 아니에요';
-      else if (fx !== req.cls && action === 'yield') why = '학년 공동 칸은 다른 반도 쓰니 교실 주간표에서 직접 양보해 주세요';
+      else if (c.grade) why = '학년 칸은 교실 주간표에서 반 이름으로 예약해 주세요';
       else if (cfg.mode !== '확정 필요') why = '기본 사용 교실은 칸을 직접 눌러 주세요';
       else if (action === 'confirm' && c.state !== 'pending') why = c.confirmed ? '이미 확정' : c.released ? '마감이 지나 풀림' : c.yieldRec ? '이미 양보' : '확정할 수 없음';
       else if (action === 'yield' && c.state !== 'pending' && c.state !== 'fixed') why = c.yieldRec ? '이미 양보' : c.released ? '마감이 지나 풀림' : '양보할 수 없음';
@@ -499,7 +503,8 @@ function resolveCell_(cfg, fixedText, recs, date, now) {
   var pick = function (t) { return recs.filter(function (b) { return b.type === t; })[0] || null; };
   var c = {
     fixedText: fixedText, booking: pick('예약'), yieldRec: null, confirmRec: null, waitRec: null,
-    deadline: '', confirmed: false, released: false, state: 'free'
+    deadline: '', confirmed: false, released: false, state: 'free',
+    grade: gradeOf_(fixedText) // '6학년' 칸이면 '6' (학년 우선 칸: 그 학년 반이 직접 예약)
   };
   if (c.booking) { c.state = 'booked'; }
   if (!fixedText) { return c; }
@@ -523,9 +528,15 @@ function resolveCell_(cfg, fixedText, recs, date, now) {
   return c;
 }
 
+function gradeOf_(t) {
+  var m = String(t || '').match(/^(\d)학년$/);
+  return m ? m[1] : '';
+}
+
 function publicCell_(c) {
   var pb = function (b) { return b ? publicBooking_(b) : null; };
   return {
+    grade: c.grade,
     state: c.state, fixedText: c.fixedText, booking: pb(c.booking), yieldRec: pb(c.yieldRec),
     confirmRec: pb(c.confirmRec), waitRec: pb(c.waitRec), deadline: c.deadline,
     confirmed: c.confirmed, released: c.released
@@ -710,6 +721,7 @@ var TIMETABLE_2026 = {
   },
   '발명 동아리실': {}, // 고정 시간 없음
   // AI교실: 요일별 학년 배정 (월 6학년, 화 4학년, 수 3학년, 목 없음, 금 5학년). 1~6교시 모두.
+  // 학년 칸은 반이 정해져 있지 않아요: 마감 전에는 그 학년 반만 반 이름으로 예약, 마감 뒤 비어 있으면 누구나.
   'AI교실': (function () {
     var day = ['6학년', '4학년', '3학년', '', '5학년'], out = {};
     ['1교시', '2교시', '3교시', '4교시', '5교시', '6교시'].forEach(function (s) { out[s] = day.slice(); });
