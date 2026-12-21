@@ -3,6 +3,7 @@
  * 화면은 GitHub Pages(정적 사이트)에 있고, 이 스크립트는 시트를 읽고 쓰는 일만 합니다.
  *
  * 처음 한 번: 함수 'setup' 을 선택하고 ▶ 실행 → 시트 탭이 자동으로 만들어집니다.
+ * 화면: 이 프로젝트에 HTML 파일 'Index'(저장소의 apps-script/Index.html)를 넣으면 웹 앱 주소로 바로 예약 화면이 열려요.
  * 그다음: 배포 → 새 배포 → 웹 앱 (실행: 나, 액세스: 모든 사용자) → 나온 URL을 사이트의 config.js 에 넣기.
  *
  * 교실 이름, 시간 칸, 고정 시간표, 관리자 비밀번호는 모두 시트에서 고칩니다. 코드는 고칠 필요가 없어요.
@@ -36,10 +37,17 @@ var API_ = {
 };
 var READ_ONLY_ = ['apiStart', 'apiInit', 'apiToday', 'apiWeek', 'apiWeeks'];
 
-/** 읽기: ?fn=apiWeek&args=["AI교실","2026-12-14"] */
+/**
+ * 주소만 열면(fn 없음) 예약 화면을 보여 줍니다. 화면 파일은 이 프로젝트의 HTML 파일 'Index' 예요.
+ * 읽기: ?fn=apiWeek&args=["AI교실","2026-12-14"]
+ */
 function doGet(e) {
   var p = (e && e.parameter) || {};
-  if (!p.fn) return json_({ ok: true, res: '특별실 예약 API가 작동 중이에요.' });
+  if (!p.fn) {
+    return HtmlService.createHtmlOutputFromFile('Index')
+      .setTitle((getSetting_('학교 이름') || '우리 학교') + ' 특별실 예약')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
   if (READ_ONLY_.indexOf(p.fn) < 0) return json_({ ok: false, err: '쓰기는 POST로 보내야 해요.' });
   return handle_(p.fn, p.args ? JSON.parse(p.args) : []);
 }
@@ -49,6 +57,16 @@ function doPost(e) {
   var body = {};
   try { body = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, err: '요청 형식이 이상해요.' }); }
   return handle_(body.fn, body.args || []);
+}
+
+/** 웹 앱 화면(google.script.run)에서 부르는 입구. GET/POST와 같은 규칙으로 처리합니다. */
+function rpc(fn, args) {
+  if (!API_.hasOwnProperty(fn)) return { ok: false, err: '없는 기능이에요: ' + fn };
+  try {
+    return { ok: true, res: API_[fn].apply(null, args || []) };
+  } catch (err) {
+    return { ok: false, err: String(err && err.message || err) };
+  }
 }
 
 function handle_(fn, args) {
