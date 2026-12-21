@@ -540,7 +540,12 @@ function loadMy() {
 }
 function myStatus(c) {
   if (c.mode !== '확정 필요') return ['base', c.state === 'yield' ? '양보함' : '기본 사용'];
-  var sh = c.shared ? ' · ' + c.fixedText + ' 공동' : '';
+  if (c.grade) {
+    if (c.state === 'pending') return ['pending', c.fixedText + ' 칸 · 주간표에서 예약'];
+    if (c.state === 'booked') return ['fixed', (c.booking.cls || c.booking.name) + ' 예약'];
+    if (c.state === 'yield') return ['yield', '마감 지나 풀림'];
+  }
+  var sh = '';
   if (c.state === 'pending') return ['pending', '확정 전' + sh + (c.waitRec ? ' · 대기 ' + (c.waitRec.cls || c.waitRec.name) : '')];
   if (c.state === 'fixed') return ['fixed', '확정 ✓' + sh];
   if (c.state === 'booked') return ['yield', (c.yieldRec ? '양보함' : '풀림') + ' · ' + (c.booking.cls || c.booking.name) + ' 사용'];
@@ -548,7 +553,7 @@ function myStatus(c) {
   return ['free', ''];
 }
 function myActionable(c) {
-  return c.mode === '확정 필요' && !(c.date < S.init.today) && (c.state === 'pending' || c.state === 'fixed');
+  return c.mode === '확정 필요' && !c.grade && !(c.date < S.init.today) && (c.state === 'pending' || c.state === 'fixed');
 }
 function renderMy() {
   var d = MY.data, b = document.getElementById('my-body');
@@ -565,6 +570,9 @@ function renderMy() {
          '<span class="st ' + st[0] + '">' + esc(st[1]) + '</span></div>';
   });
   h += '</div>';
+  if (d.items.some(function (c) { return c.grade; })) {
+    h += '<div class="hint" style="margin-top:6px">"○학년 칸"은 반이 정해져 있지 않아요. 쓰실 거면 그 교실 주간표에서 반 이름을 적고 예약하세요. 마감까지 아무도 예약하지 않으면 누구나 쓸 수 있게 풀려요.</div>';
+  }
   if (d.items.some(function (c) { return c.mode !== '확정 필요'; })) {
     h += '<div class="hint" style="margin-top:6px">체육관처럼 기본 사용 교실은 한꺼번에 처리하지 않아요. 안 쓰는 날은 그 교실 주간표에서 칸을 눌러 양보해 주세요.</div>';
   }
@@ -576,7 +584,7 @@ function renderMy() {
          '<button class="btn" id="my-yield">체크한 칸 모두 안 써요(양보)</button>' +
          '<button class="btn primary" id="my-confirm">체크한 칸 모두 쓸게요(확정)</button></div>' +
          '<div class="hint">이미 확정한 칸도 양보할 수 있어요. 양보하면 대기한 반이 있으면 바로 그 반 예약이 돼요.' +
-         (d.items.some(function (c) { return c.shared; }) ? '<br>"○학년 공동" 칸은 같은 학년 다른 반도 쓰는 칸이라 확정만 되고, 한꺼번에 양보는 안 돼요.' : '') + '</div></div>';
+         '</div></div>';
   }
   b.innerHTML = h;
 }
@@ -656,7 +664,7 @@ function renderGrid() {
 function pendingCells() {
   var out = [];
   S.week.dates.forEach(function (d) {
-    S.init.slots.forEach(function (s) { var c = cellInfo(d, s.name); if (c.state === 'pending') out.push(c); });
+    S.init.slots.forEach(function (s) { var c = cellInfo(d, s.name); if (c.state === 'pending' && !c.grade) out.push(c); });
   });
   return out;
 }
@@ -669,6 +677,11 @@ function renderConfirmBar() {
   var el = document.getElementById('confirmBar');
   if (S.week.mode !== '확정 필요') { el.innerHTML = ''; return; }
   var p = pendingCells(), dl = S.week.deadlines && S.week.deadlines[S.week.dates[0]];
+  var gradeP = S.week.dates.some(function (d) { return S.init.slots.some(function (s) { var c = cellInfo(d, s.name); return c.state === 'pending' && c.grade; }); });
+  if (!p.length && gradeP) {
+    el.innerHTML = '<div class="confirmbar">"○학년 우선" 칸은 <b>' + esc(dlText(dl)) + '까지</b> 그 학년 반만 반 이름으로 예약할 수 있어요. 그때까지 비어 있으면 누구나 예약할 수 있어요.</div>';
+    return;
+  }
   if (!p.length) {
     var anyFixed = S.week.dates.some(function (d) { return S.init.slots.some(function (s) { return cellInfo(d, s.name).fixedText; }); });
     el.innerHTML = anyFixed && dl && S.week.now >= dl && S.week.dates[4] >= S.init.today
@@ -711,6 +724,8 @@ function cellHtml(c) {
       (b.purpose ? '<div class="sub">' + esc(b.purpose) + '</div>' : '');
   }
   if (c.state === 'fixed') return '<div class="who">' + esc(c.fixedText) + '</div><div class="sub">' + (c.confirmed ? '고정 · 확정 ✓' : '고정') + '</div>';
+  if (c.state === 'pending' && c.grade) return '<div class="who">' + esc(c.fixedText) + ' 우선</div>' +
+    (c.waitRec ? '<div class="sub wait">대기 ' + esc(c.waitRec.cls || c.waitRec.name) + '</div>' : '<div class="sub">' + esc(c.fixedText) + ' 반 예약 가능</div>');
   if (c.state === 'pending') return '<div class="who">' + esc(c.fixedText) + ' 예정</div>' +
     (c.waitRec ? '<div class="sub wait">대기 ' + esc(c.waitRec.cls || c.waitRec.name) + '</div>' : '<div class="sub">확정 전</div>');
   if (c.state === 'yield') return '<div class="who">비어 있음</div><div class="sub">' + esc(c.fixedText) + (c.released ? ' 미확정' : ' 양보') + '</div>';
@@ -746,6 +761,7 @@ function openCell(c) {
     if (!c.past) h += cancelForm(b.id, '예약 취소', false, b.series);
     return openModal(h, c);
   }
+  if (c.state === 'pending' && c.grade) return c.past ? openModal(h, c) : openGrade(c, h);
   if (c.state === 'pending') return openPending(c, h);
   if (c.state === 'fixed') {
     h += '<div class="info"><b>' + esc(c.fixedText) + '</b> 고정 배정 시간이에요.' +
@@ -769,7 +785,13 @@ function openCell(c) {
       : esc(c.fixedText) + ' 고정 시간을 <b>' + esc(c.yieldRec.name) + '</b> 선생님이 양보했어요. 예약할 수 있어요.') + '</div>';
   }
   if (c.past) return openModal(h, c);
-  h += '<label>예약할 시간 (여러 개 고를 수 있어요)</label>' + slotChecks(c, available) +
+  h += bookForm(c, available);
+  if (c.state === 'yield' && c.yieldRec) h += cancelForm(c.yieldRec.id, '양보 철회', true);
+  openModal(h, c);
+}
+
+function bookForm(c, ok) {
+  return '<label>예약할 시간 (여러 개 고를 수 있어요)</label>' + slotChecks(c, ok) +
        '<div class="row2"><div><label>이름</label><input type="text" id="f-name" maxlength="20" placeholder="홍길동"></div>' +
        '<div><label>학년반</label><input type="text" id="f-cls" maxlength="20" placeholder="5-2"></div></div>' +
        '<label>용도 (선택)</label><input type="text" id="f-purpose" maxlength="60" placeholder="예: 코딩 수업, 발명 동아리">' +
@@ -780,7 +802,28 @@ function openCell(c) {
        '<div class="hint">이미 차 있는 날은 건너뛰고 나머지만 예약해요.</div></div></div>' +
        '<div class="err" id="err"></div><div class="actions"><button class="btn" data-close>닫기</button>' +
        '<button class="btn primary" id="doBook">예약하기</button></div>';
-  if (c.state === 'yield' && c.yieldRec) h += cancelForm(c.yieldRec.id, '양보 철회', true);
+}
+
+/* 학년 칸(예: 6학년): 마감 전에는 그 학년 반이 반 이름으로 예약, 다른 학년은 대기 */
+function openGrade(c, h) {
+  h += '<div class="info"><b>' + esc(c.fixedText) + '</b> 우선 칸이에요. <b>' + esc(dlText(c.deadline)) + '</b>까지는 ' + esc(c.fixedText) +
+       ' 반만 예약할 수 있고, 그때까지 아무도 예약하지 않으면 ' + (c.waitRec ? '대기한 반에 배정돼요.' : '누구나 예약할 수 있어요.') + '</div>';
+  h += '<hr><p style="margin:8px 0 0;font-weight:600">' + esc(c.fixedText) + ' 선생님: 반 이름을 적고 예약하세요</p>' +
+       bookForm(c, function (x) { return available(x) || (x.state === 'pending' && x.grade === c.grade); });
+  if (c.waitRec) {
+    var w = c.waitRec;
+    h += '<hr><div class="info">대기: <b>' + esc((w.cls ? w.cls + ' ' : '') + w.name) + '</b> 선생님' + (w.purpose ? ' · ' + esc(w.purpose) : '') + '</div>' +
+         cancelForm(w.id, '대기 취소', true, false, '대기한 선생님이라면 여기서 취소할 수 있어요.');
+  } else {
+    h += '<hr><p style="margin:8px 0 0;font-weight:600">다른 학년인가요? 대기를 걸어 두세요</p>' +
+         '<div class="hint">마감까지 ' + esc(c.fixedText) + '에서 아무도 예약하지 않으면 자동으로 예약돼요. 칸마다 1팀만 대기할 수 있어요.</div>' +
+         '<label>대기할 시간</label>' + slotChecks(c, function (x) { return x.state === 'pending' && !x.waitRec; }, 'wslot') +
+         '<div class="row2"><div><label>이름</label><input type="text" id="w-name" maxlength="20"></div>' +
+         '<div><label>학년반</label><input type="text" id="w-cls" maxlength="20" placeholder="5-2"></div></div>' +
+         '<label>용도 (선택)</label><input type="text" id="w-purpose" maxlength="60">' +
+         '<label>비밀번호 4자리 (취소할 때 써요)</label><input type="password" id="w-pw" inputmode="numeric" maxlength="4">' +
+         '<div class="err" id="werr"></div><div class="actions"><button class="btn" id="doWait">대기 걸기</button></div>';
+  }
   openModal(h, c);
 }
 
