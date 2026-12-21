@@ -127,6 +127,22 @@
   .chip.yield, .chip.free { background: #fff; border-color: var(--line); }
   .chip.cur { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
   .chip.done { opacity: .45; }
+  .tab.my { font-weight: 600; }
+  .mybar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0 10px; }
+  .mybar .wk { font-weight: 600; font-size: 16px; min-width: 170px; text-align: center; }
+  .mylist { background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .mylist .row { display: grid; grid-template-columns: 34px 120px 70px 1fr 150px; align-items: center; gap: 6px;
+                 padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .mylist .row:last-child { border-bottom: 0; }
+  .mylist .row.head { background: #fafbfd; color: var(--muted); font-size: 12px; }
+  .mylist .row.off { color: #8792a0; }
+  .st { font-size: 12px; border-radius: 999px; padding: 2px 8px; justify-self: start; background: #eef1f5; }
+  .st.pending { background: #fff1d6; color: #8a5a00; } .st.fixed { background: #e3ecfa; color: var(--booked-ink); }
+  .st.yield, .st.free { background: var(--yield); color: var(--yield-ink); } .st.base { background: #eceff3; }
+  .myform { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-top: 12px; }
+  .myform .row2 input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 15px; }
+  .myform label { display: block; font-size: 13px; color: var(--muted); margin: 0 0 4px; }
+  @media (max-width: 640px) { .mylist .row { grid-template-columns: 30px 92px 52px 1fr; } .mylist .row > :nth-child(5) { grid-column: 2 / -1; } }
   .loading { padding: 40px; text-align: center; color: var(--muted); }
 
   /* 팝업 */
@@ -162,6 +178,7 @@
 <main>
   <div class="tabs" id="tabs"></div>
   <div id="dashView" style="display:none"></div>
+  <div id="myView" style="display:none"></div>
   <div id="weekView">
   <div class="bar">
     <button class="btn" id="prev">◀ 이전 주</button>
@@ -190,7 +207,7 @@ var WD = ['월', '화', '수', '목', '금'];
 
 /* ---------- 서버 호출 (구글 Apps Script API) ---------- */
 // API 주소는 config.js 에 있어요. 읽기는 GET, 쓰기는 POST(text/plain)로 보내서 브라우저 사전 확인 없이 바로 갑니다.
-var READS = ['apiStart', 'apiInit', 'apiToday', 'apiWeek', 'apiWeeks'];
+var READS = ['apiStart', 'apiInit', 'apiToday', 'apiWeek', 'apiWeeks', 'apiMyClass'];
 function call(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
   // 구글 Apps Script 웹 앱 주소로 열었을 때: 같은 서버를 바로 부름 (config.js 필요 없음)
@@ -283,7 +300,7 @@ function boot(init, today, stale) {
   }
   if (first) { S.monday = mondayOf(init.today); S.room = null; }
   renderTabs();
-  if (S.room === null) showDash(stale && today && today.date !== kstNow().date ? null : today, true);
+  if (S.room === null && !S.my) showDash(stale && today && today.date !== kstNow().date ? null : today, true);
   document.getElementById('notice').textContent = stale ? '최신 정보로 바꾸는 중…' : init.notice;
 }
 
@@ -294,19 +311,22 @@ function showFatal(e) {
 
 function renderTabs() {
   document.getElementById('tabs').innerHTML =
-    '<button class="tab dash' + (S.room === null ? ' on' : '') + '" data-room="">지금 현황</button>' +
+    '<button class="tab dash' + (S.room === null && !S.my ? ' on' : '') + '" data-room="">지금 현황</button>' +
+    '<button class="tab my' + (S.my ? ' on' : '') + '" data-my="1">내 반</button>' +
     S.init.rooms.map(function (r) {
       return '<button class="tab' + (r === S.room ? ' on' : '') + '" data-room="' + esc(r) + '">' + esc(r) + '</button>';
     }).join('');
 }
 document.getElementById('tabs').addEventListener('click', function (e) {
   var b = e.target.closest('.tab'); if (!b) return;
+  if (b.hasAttribute('data-my')) { showMy(); return; }
   var r = b.getAttribute('data-room');
-  if (!r) { S.room = null; renderTabs(); showDash(); return; }
+  if (!r) { S.room = null; S.my = false; renderTabs(); showDash(); return; }
   openRoom(r);
 });
 function openRoom(r) {
-  S.room = r; renderTabs();
+  S.room = r; S.my = false; renderTabs();
+  document.getElementById('myView').style.display = 'none';
   document.getElementById('dashView').style.display = 'none';
   document.getElementById('weekView').style.display = '';
   load();
@@ -316,6 +336,7 @@ function openRoom(r) {
 var dashTimer = null;
 function showDash(pre, skipLoad) {
   document.getElementById('weekView').style.display = 'none';
+  document.getElementById('myView').style.display = 'none';
   var v = document.getElementById('dashView'); v.style.display = '';
   if (!v.innerHTML) v.innerHTML = '<div class="loading">불러오는 중…</div>';
   if (pre) renderDash(pre); else if (!skipLoad) loadDash();
@@ -468,6 +489,111 @@ function load(force) {
     S.week = w; S.init.today = w.today; renderGrid(); prefetch();
   }).catch(showFatal);
 }
+
+
+/* ---------- 내 반 ---------- */
+var MY = { cls: '', monday: null, data: null };
+try { MY.cls = localStorage.getItem('my-cls') || ''; } catch (e) {}
+function firstDeadline() {   // 확정 필요 교실의 마감 '금 16:00' 같은 값 (없으면 금 16:00)
+  var m = S.init.roomMode || {}, k = Object.keys(m).filter(function (r) { return m[r].mode === '확정 필요' && m[r].deadline; })[0];
+  return k ? m[k].deadline : '금 16:00';
+}
+function defaultMyMonday() {
+  var dl = firstDeadline(), di = '월화수목금토일'.indexOf(dl[0]), tm = dl.slice(2);
+  var mon = mondayOf2(S.init.today), n = kstNow();
+  var next = addDays(mon, 7);
+  return (n.date + ' ' + n.hm >= addDays(mon, di) + ' ' + tm) ? addDays(next, 7) : next;
+}
+function showMy() {
+  S.my = true; S.room = null; renderTabs();
+  document.getElementById('dashView').style.display = 'none';
+  document.getElementById('weekView').style.display = 'none';
+  document.getElementById('myView').style.display = '';
+  if (!MY.monday) MY.monday = defaultMyMonday();
+  loadMy();
+}
+function loadMy() {
+  var v = document.getElementById('myView');
+  var classes = S.init.classes || [];
+  var h = '<div class="mybar"><select id="my-cls"><option value="">우리 반 고르기</option>' + classes.map(function (c) {
+    return '<option' + (c === MY.cls ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' +
+    '<button class="btn" id="my-prev">◀</button><span class="wk">' + md(MY.monday) + ' ~ ' + md(addDays(MY.monday, 4)) + '</span>' +
+    '<button class="btn" id="my-next">▶</button></div><div id="my-body">' +
+    (MY.cls ? '<div class="loading">불러오는 중…</div>' : '<div class="loading">위에서 우리 반을 골라 주세요. 다음부터는 기억해 둘게요.</div>') + '</div>';
+  v.innerHTML = h;
+  if (!MY.cls) return;
+  var key = MY.cls + '|' + MY.monday;
+  call('apiMyClass', MY.cls, MY.monday).then(function (d) {
+    if (key !== MY.cls + '|' + MY.monday || !S.my) return;
+    MY.data = d; renderMy();
+  }).catch(function (e) { document.getElementById('my-body').innerHTML = '<div class="loading">문제가 생겼어요: ' + esc(e.message) + '</div>'; });
+}
+function myStatus(c) {
+  if (c.mode !== '확정 필요') return ['base', c.state === 'yield' ? '양보함' : '기본 사용'];
+  if (c.state === 'pending') return ['pending', '확정 전' + (c.waitRec ? ' · 대기 ' + (c.waitRec.cls || c.waitRec.name) : '')];
+  if (c.state === 'fixed') return ['fixed', '확정 ✓'];
+  if (c.state === 'booked') return ['yield', (c.yieldRec ? '양보함' : '풀림') + ' · ' + (c.booking.cls || c.booking.name) + ' 사용'];
+  if (c.state === 'yield') return ['yield', c.released ? '확정 안 해 풀림' : '양보함'];
+  return ['free', ''];
+}
+function myActionable(c) {
+  return c.mode === '확정 필요' && !(c.date < S.init.today) && (c.state === 'pending' || c.state === 'fixed');
+}
+function renderMy() {
+  var d = MY.data, b = document.getElementById('my-body');
+  if (!d.items.length) { b.innerHTML = '<div class="loading">이 주에는 ' + esc(MY.cls) + ' 고정 칸이 없어요.</div>'; return; }
+  var dl = d.items.filter(function (c) { return c.deadline; })[0];
+  var h = dl ? '<div class="confirmbar">이 주 고정 칸 확정 마감: <b>' + esc(dlText(dl.deadline)) + '</b>' +
+               (d.now >= dl.deadline ? ' (지났어요. 확정 안 한 칸은 풀렸어요)' : ' · 안 쓰는 칸은 양보해 주시면 다른 반이 바로 쓸 수 있어요') + '</div>' : '';
+  var any = d.items.some(myActionable);
+  h += '<div class="mylist"><div class="row head"><span>' + (any ? '<input type="checkbox" id="my-all" checked>' : '') + '</span><span>날짜</span><span>교시</span><span>교실</span><span>상태</span></div>';
+  d.items.forEach(function (c, i) {
+    var st = myStatus(c), act = myActionable(c), di = d.dates.indexOf(c.date);
+    h += '<div class="row' + (act ? '' : ' off') + '"><span>' + (act ? '<input type="checkbox" name="my-item" value="' + i + '" checked>' : '') + '</span>' +
+         '<span>' + md(c.date) + ' (' + WD[di] + ')</span><span>' + esc(c.slot) + '</span><span>' + esc(c.room) + '</span>' +
+         '<span class="st ' + st[0] + '">' + esc(st[1]) + '</span></div>';
+  });
+  h += '</div>';
+  if (d.items.some(function (c) { return c.mode !== '확정 필요'; })) {
+    h += '<div class="hint" style="margin-top:6px">체육관처럼 기본 사용 교실은 한꺼번에 처리하지 않아요. 안 쓰는 날은 그 교실 주간표에서 칸을 눌러 양보해 주세요.</div>';
+  }
+  if (any) {
+    var nm = ''; try { nm = localStorage.getItem('my-name') || ''; } catch (e) {}
+    h += '<div class="myform"><div class="row2"><div><label>이름</label><input type="text" id="my-name" maxlength="20" value="' + esc(nm) + '"></div>' +
+         '<div><label>비밀번호 4자리</label><input type="password" id="my-pw" inputmode="numeric" maxlength="4"></div></div>' +
+         '<div class="err" id="my-err"></div><div class="actions" style="margin-top:8px">' +
+         '<button class="btn" id="my-yield">체크한 칸 모두 안 써요(양보)</button>' +
+         '<button class="btn primary" id="my-confirm">체크한 칸 모두 쓸게요(확정)</button></div>' +
+         '<div class="hint">이미 확정한 칸도 양보할 수 있어요. 양보하면 대기한 반이 있으면 바로 그 반 예약이 돼요.</div></div>';
+  }
+  b.innerHTML = h;
+}
+document.getElementById('myView').addEventListener('change', function (e) {
+  var t = e.target;
+  if (t.id === 'my-cls') { MY.cls = t.value; try { localStorage.setItem('my-cls', MY.cls); } catch (x) {} loadMy(); }
+  if (t.id === 'my-all') Array.prototype.forEach.call(document.querySelectorAll('input[name=my-item]'), function (x) { x.checked = t.checked; });
+});
+document.getElementById('myView').addEventListener('click', function (e) {
+  var t = e.target;
+  if (t.id === 'my-prev') { MY.monday = addDays(MY.monday, -7); loadMy(); }
+  if (t.id === 'my-next') { MY.monday = addDays(MY.monday, 7); loadMy(); }
+  if (t.id === 'my-confirm' || t.id === 'my-yield') {
+    var err = document.getElementById('my-err');
+    var items = Array.prototype.map.call(document.querySelectorAll('input[name=my-item]:checked'), function (x) {
+      var c = MY.data.items[+x.value]; return { room: c.room, date: c.date, slot: c.slot }; });
+    var name = val('my-name'), pw = val('my-pw');
+    if (!items.length) { err.textContent = '칸을 하나 이상 골라 주세요.'; return; }
+    if (!name) { err.textContent = '이름을 적어 주세요.'; return; }
+    if (!/^\d{4}$/.test(pw)) { err.textContent = '비밀번호는 숫자 4자리예요.'; return; }
+    try { localStorage.setItem('my-name', name); } catch (x) {}
+    var action = t.id === 'my-yield' ? 'yield' : 'confirm';
+    t.disabled = true; err.textContent = '';
+    call('apiBulk', { cls: MY.cls, action: action, items: items, name: name, pw: pw }).then(function (res) {
+      toast((action === 'yield' ? '양보했어요' : '확정했어요') + ' (' + res.count + '칸)' + (res.skipped.length ? ' · ' + res.skipped.length + '칸은 건너뜀' : ''));
+      WEEKS = {}; fresh = {}; loadMy();
+    }).catch(function (x) { t.disabled = false; err.textContent = x.message; });
+  }
+});
 
 /* ---------- 칸 상태 계산 ---------- */
 function cellInfo(date, slot) {
