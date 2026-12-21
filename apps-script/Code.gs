@@ -30,6 +30,8 @@ var API_ = {
   apiWeeks: function (list) { return apiWeeks(list); },
   apiBook: function (req) { return apiBook(req); },
   apiYield: function (req) { return apiYield(req); },
+  apiConfirm: function (req) { return apiConfirm(req); },
+  apiWait: function (req) { return apiWait(req); },
   apiCancel: function (id, pw, all) { return apiCancel(id, pw, all); }
 };
 var READ_ONLY_ = ['apiStart', 'apiInit', 'apiToday', 'apiWeek', 'apiWeeks'];
@@ -91,6 +93,7 @@ function apiInit() {
     notice: getSetting_('안내 문구') || '',
     rooms: getRooms_(),
     roomMemo: getRoomMemo_(),
+    roomMode: getRoomModes_(),
     slots: getSlots_(),
     today: todayStr_()
   };
@@ -103,10 +106,24 @@ function apiWeek(room, monday) {
   var rows = readBookings_().filter(function (b) {
     return b.room === room && dates.indexOf(b.date) >= 0;
   });
+  var cfg = getRoomCfg_(room), now = nowStr_();
+  var cells = {}, deadlines = {};
+  dates.forEach(function (date, di) {
+    deadlines[date] = deadlineOf_(cfg, date);
+    getSlots_().forEach(function (s) {
+      var recs = rows.filter(function (b) { return b.date === date && b.slot === s.name; });
+      var c = resolveCell_(cfg, (fixed[s.name] || [])[di] || '', recs, date, now);
+      cells[date + '|' + s.name] = publicCell_(c);
+    });
+  });
   return {
     dates: dates,
     fixed: fixed,
     bookings: rows.map(publicBooking_),
+    cells: cells,
+    mode: cfg.mode,
+    deadlines: deadlines,
+    now: now,
     today: todayStr_()
   };
 }
@@ -122,17 +139,18 @@ function apiToday() {
   var di = wd - 1;
   var all = readBookings_().filter(function (b) { return b.date === today; });
   var slots = getSlots_();
+  var nowFull = nowStr_();
   getRooms_().forEach(function (room) {
     var fixed = getFixed_(room);
+    var cfg = getRoomCfg_(room);
     var cells = {};
     slots.forEach(function (s) {
       var recs = all.filter(function (b) { return b.room === room && b.slot === s.name; });
-      var bk = recs.filter(function (b) { return b.type === '예약'; })[0];
-      var fx = (fixed[s.name] || [])[di] || '';
-      var yd = fx && recs.some(function (b) { return b.type === '양보'; });
-      if (bk) cells[s.name] = { state: 'booked', who: (bk.cls ? bk.cls + ' ' : '') + bk.name, purpose: bk.purpose };
-      else if (fx && !yd) cells[s.name] = { state: 'fixed', who: fx };
-      else if (yd) cells[s.name] = { state: 'yield', who: fx };
+      var c = resolveCell_(cfg, (fixed[s.name] || [])[di] || '', recs, today, nowFull);
+      var bk = c.booking;
+      if (c.state === 'booked') cells[s.name] = { state: 'booked', who: (bk.cls ? bk.cls + ' ' : '') + bk.name, purpose: bk.purpose };
+      else if (c.state === 'fixed' || c.state === 'pending') cells[s.name] = { state: 'fixed', who: c.fixedText };
+      else if (c.state === 'yield') cells[s.name] = { state: 'yield', who: c.fixedText, released: c.released };
       else cells[s.name] = { state: 'free' };
     });
     out.rooms.push({ room: room, cells: cells });
@@ -168,6 +186,7 @@ function apiBook(req) {
   return withLock_(function () {
     var all = readBookings_(true);
     var fixed = getFixed_(req.room);
+    var cfg = getRoomCfg_(req.room), now = nowStr_();
     var dayIdx = dayIndex_(req.date);
     var validSlots = getSlots_().map(function (s) { return s.name; });
     var ok = [], skipped = [];
@@ -178,12 +197,11 @@ function apiBook(req) {
         var same = all.filter(function (b) {
           return b.room === req.room && b.date === date && b.slot === slot;
         });
+        var c = resolveCell_(cfg, (fixed[slot] || [])[dayIdx] || '', same, date, now);
         var reason = '';
-        var booked = same.filter(function (b) { return b.type === '예약'; })[0];
-        var fixedText = fixed[slot] && fixed[slot][dayIdx];
-        var yielded = same.some(function (b) { return b.type === '양보'; });
-        if (booked) reason = booked.name + ' 예약';
-        else if (fixedText && !yielded) reason = fixedText + ' 고정';
+        if (c.state === 'booked') reason = c.booking.name + ' 예약';
+        else if (c.state === 'pending') reason = c.fixedText + ' 고정(확정 전)';
+        else if (c.state === 'fixed') reason = c.fixedText + ' 고정';
         if (reason) skipped.push({ date: date, slot: slot, reason: reason });
         else ok.push({ date: date, slot: slot });
       });
@@ -220,13 +238,14 @@ function apiYield(req) {
   return withLock_(function () {
     var all = readBookings_(true);
     var fixed = getFixed_(req.room);
+    var cfg = getRoomCfg_(req.room), now = nowStr_();
     var dayIdx = dayIndex_(req.date);
     req.slots.forEach(function (slot) {
       if (!(fixed[slot] && fixed[slot][dayIdx])) throw new Error(slot + '은(는) 고정 시간이 아니에요.');
-      var exists = all.some(function (b) {
-        return b.room === req.room && b.date === req.date && b.slot === slot && b.type === '양보';
-      });
-      if (exists) throw new Error(slot + '은(는) 이미 양보되어 있어요.');
+      var same = all.filter(function (b) { return b.room === req.room && b.date === req.date && b.slot === slot; });
+      var c = resolveCell_(cfg, fixed[slot][dayIdx], same, req.date, now);
+      if (c.yieldRec) throw new Error(slot + '은(는) 이미 양보되어 있어요.');
+      if (c.state !== 'fixed' && c.state !== 'pending') throw new Error(slot + '은(는) 이미 풀린 칸이에요. 새로고침해 주세요.');
     });
     var sh = sheet_(SHEET.BOOKINGS);
     var now = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
@@ -252,9 +271,9 @@ function apiCancel(id, pw, wholeSeries) {
       var b = rowToBooking_(values[i]);
       if (b.type === '양보' && !isAdmin) {
         var taken = readBookings_(true).some(function (x) {
-          return x.room === b.room && x.date === b.date && x.slot === b.slot && x.type === '예약';
+          return x.room === b.room && x.date === b.date && x.slot === b.slot && (x.type === '예약' || x.type === '대기');
         });
-        if (taken) throw new Error('양보한 시간에 이미 다른 분이 예약했어요. 그분과 먼저 이야기해 주세요.');
+        if (taken) throw new Error('양보한 시간에 이미 다른 분이 예약(대기)했어요. 그분과 먼저 이야기해 주세요.');
       }
       if (wholeSeries && b.series) {
         // 같은 반복 묶음 중 오늘 이후 것만 지움 (지난 기록은 남김)
@@ -273,6 +292,164 @@ function apiCancel(id, pw, wholeSeries) {
   });
 }
 
+
+/**
+ * 고정 칸 사용 확정 (확정 필요 교실)
+ * req = {room, items:[{date, slot}], name, cls, pw}
+ * 마감 전의 '확정 전' 칸만 확정할 수 있어요.
+ */
+function apiConfirm(req) {
+  var items = (req && req.items || []).slice(0, 60).map(function (x) {
+    return { date: String(x.date || '').trim(), slot: String(x.slot || '').trim() };
+  });
+  req = clean_(req);
+  if (!req.name) throw new Error('이름을 적어 주세요.');
+  if (!/^\d{4}$/.test(req.pw)) throw new Error('비밀번호는 숫자 4자리로 적어 주세요.');
+  if (!items.length) throw new Error('확정할 칸을 골라 주세요.');
+  items.forEach(function (x) { checkRoomAndDate_(req.room, x.date); });
+
+  return withLock_(function () {
+    var all = readBookings_(true);
+    var fixed = getFixed_(req.room);
+    var cfg = getRoomCfg_(req.room), now = nowStr_();
+    items.forEach(function (x) {
+      var fx = (fixed[x.slot] || [])[dayIndex_(x.date)] || '';
+      var same = all.filter(function (b) { return b.room === req.room && b.date === x.date && b.slot === x.slot; });
+      var c = resolveCell_(cfg, fx, same, x.date, now);
+      if (c.state !== 'pending') {
+        throw new Error(x.date.slice(5) + ' ' + x.slot + '은(는) 확정할 수 있는 칸이 아니에요' +
+          (c.released ? ' (마감이 지나 풀렸어요. 비어 있으면 그냥 예약하세요)' : '') + '.');
+      }
+    });
+    var sh = sheet_(SHEET.BOOKINGS);
+    var stamp = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+    var hash = hash_(req.pw);
+    var rows = items.map(function (x) {
+      return [newId_(), req.room, x.date, x.slot, '확정', req.name, req.cls || '', '', hash, stamp, ''];
+    });
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setNumberFormat('@').setValues(rows);
+    return { ok: true, count: rows.length };
+  });
+}
+
+/**
+ * 고정 칸 대기 신청 (확정 필요 교실, 칸마다 1팀만)
+ * req = {room, date, slots:[...], name, cls, purpose, pw}
+ * 마감까지 고정반이 확정하지 않거나 양보하면 이 대기가 예약이 됩니다.
+ */
+function apiWait(req) {
+  req = clean_(req);
+  if (!req.name) throw new Error('이름을 적어 주세요.');
+  if (!/^\d{4}$/.test(req.pw)) throw new Error('비밀번호는 숫자 4자리로 적어 주세요.');
+  if (!req.slots.length) throw new Error('시간을 골라 주세요.');
+  checkRoomAndDate_(req.room, req.date);
+
+  return withLock_(function () {
+    var all = readBookings_(true);
+    var fixed = getFixed_(req.room);
+    var cfg = getRoomCfg_(req.room), now = nowStr_();
+    var dayIdx = dayIndex_(req.date);
+    req.slots.forEach(function (slot) {
+      var same = all.filter(function (b) { return b.room === req.room && b.date === req.date && b.slot === slot; });
+      var c = resolveCell_(cfg, (fixed[slot] || [])[dayIdx] || '', same, req.date, now);
+      if (c.state !== 'pending') throw new Error(slot + '은(는) 대기를 걸 수 있는 칸이 아니에요. 새로고침해 주세요.');
+      if (c.waitRec) throw new Error(slot + '은(는) 이미 ' + (c.waitRec.cls ? c.waitRec.cls + ' ' : '') + c.waitRec.name + ' 선생님이 대기 중이에요.');
+    });
+    var sh = sheet_(SHEET.BOOKINGS);
+    var stamp = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+    var hash = hash_(req.pw);
+    var rows = req.slots.map(function (slot) {
+      return [newId_(), req.room, req.date, slot, '대기', req.name, req.cls || '', req.purpose || '', hash, stamp, ''];
+    });
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setNumberFormat('@').setValues(rows);
+    return { ok: true, count: rows.length };
+  });
+}
+
+/* ───────────── 칸 상태 계산 (한 곳에서만) ───────────── */
+
+/**
+ * 한 칸의 상태를 정합니다.
+ *  booked  : 예약됨 (또는 대기가 예약으로 바뀐 칸)
+ *  fixed   : 고정반이 씀 (기본 사용 교실, 또는 확정된 칸)
+ *  pending : 확정 필요 교실에서 마감 전, 아직 확정 안 된 고정 칸 (대기 신청 가능)
+ *  yield   : 고정 칸이지만 양보했거나 마감이 지나 풀림 → 누구나 예약 가능
+ *  free    : 고정 없는 빈 칸
+ */
+function resolveCell_(cfg, fixedText, recs, date, now) {
+  var pick = function (t) { return recs.filter(function (b) { return b.type === t; })[0] || null; };
+  var c = {
+    fixedText: fixedText, booking: pick('예약'), yieldRec: null, confirmRec: null, waitRec: null,
+    deadline: '', confirmed: false, released: false, state: 'free'
+  };
+  if (c.booking) { c.state = 'booked'; }
+  if (!fixedText) { return c; }
+  c.yieldRec = pick('양보');
+  var needConfirm = cfg.mode === '확정 필요' && date >= cfg.since;
+  if (needConfirm) {
+    c.confirmRec = pick('확정');
+    c.waitRec = pick('대기');
+    c.deadline = deadlineOf_(cfg, date);
+    c.confirmed = !!c.confirmRec;
+  }
+  if (c.booking) return c;
+  if (c.yieldRec) {
+    if (c.waitRec) { c.state = 'booked'; c.booking = c.waitRec; } else c.state = 'yield';
+    return c;
+  }
+  if (!needConfirm || c.confirmed) { c.state = 'fixed'; return c; }
+  if (now < c.deadline) { c.state = 'pending'; return c; }
+  c.released = true;
+  if (c.waitRec) { c.state = 'booked'; c.booking = c.waitRec; } else c.state = 'yield';
+  return c;
+}
+
+function publicCell_(c) {
+  var pb = function (b) { return b ? publicBooking_(b) : null; };
+  return {
+    state: c.state, fixedText: c.fixedText, booking: pb(c.booking), yieldRec: pb(c.yieldRec),
+    confirmRec: pb(c.confirmRec), waitRec: pb(c.waitRec), deadline: c.deadline,
+    confirmed: c.confirmed, released: c.released
+  };
+}
+
+/** 확정 마감 시각 'yyyy-MM-dd HH:mm'. 기본: 사용하는 주의 '앞 주' 월요일 16:00 */
+function deadlineOf_(cfg, date) {
+  if (cfg.mode !== '확정 필요') return '';
+  var start = addDays_(mondayOf_(date), -7);
+  return addDays_(start, cfg.dlDay) + ' ' + cfg.dlTime;
+}
+
+function nowStr_() {
+  return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+}
+
+/** 교실 탭 D열(고정 방식), E열(확정 마감) 읽기 */
+function getRoomCfg_(room) {
+  var since = getSetting_('확정 방식 시작일');
+  since = /^\d{4}-\d{2}-\d{2}$/.test(since) ? since : '0000-00-00';
+  var cfg = { mode: '기본 사용', dlDay: 0, dlTime: '16:00', since: since };
+  var v = table_(SHEET.ROOMS);
+  if (!v) return cfg;
+  for (var i = 1; i < v.length; i++) {
+    if (String(v[i][0]).trim() !== room) continue;
+    var mode = String(v[i][3] || '').replace(/\s/g, '');
+    if (mode === '확정필요') cfg.mode = '확정 필요';
+    var m = String(v[i][4] || '').trim().match(/^([월화수목금토일])\S*\s*(\d{1,2}):(\d{2})/);
+    if (m) { cfg.dlDay = '월화수목금토일'.indexOf(m[1]); cfg.dlTime = ('0' + m[2]).slice(-2) + ':' + m[3]; }
+  }
+  return cfg;
+}
+
+function getRoomModes_() {
+  var out = {};
+  getRooms_().forEach(function (r) {
+    var c = getRoomCfg_(r);
+    out[r] = { mode: c.mode, deadline: c.mode === '확정 필요' ? '월화수목금토일'[c.dlDay] + ' ' + c.dlTime : '', since: c.since };
+  });
+  return out;
+}
+
 /* ───────────── 처음 설치 ───────────── */
 
 /** 처음 한 번 실행: 시트 탭과 기본값을 만듭니다. 이미 있는 탭은 건드리지 않아요. */
@@ -284,14 +461,17 @@ function setup() {
     ['항목', '값', '설명'],
     ['학교 이름', '이담초', '화면 위에 나오는 이름'],
     ['관리자 비밀번호', 'admin1234', '이 비밀번호로 누구의 예약이든 취소할 수 있어요. 꼭 바꿔 주세요.'],
-    ['안내 문구', '빈 칸을 누르면 예약돼요. 고정 시간을 안 쓰면 눌러서 양보해 주세요.', '화면 위에 작게 나오는 안내']
+    ['안내 문구', '빈 칸을 누르면 예약돼요. 고정 시간을 안 쓰면 눌러서 양보해 주세요.', '화면 위에 작게 나오는 안내'],
+    ['확정 방식 시작일', '', "이 날짜(예: 2027-03-02)부터 '확정 필요' 교실 규칙을 적용. 비우면 바로 적용"]
   ], [140, 220, 420]);
+  addSettingRow_('확정 방식 시작일', '', "이 날짜(예: 2027-03-02)부터 '확정 필요' 교실 규칙을 적용. 비우면 바로 적용");
 
   makeSheet_(SHEET.ROOMS, [
-    ['교실', '사용', '메모(위치 등, 현황판에 표시)'],
-    ['AI교실', 'O', ''],
-    ['발명공작실', 'O', '']
-  ], [160, 60, 300]);
+    ['교실', '사용', '메모(위치 등, 현황판에 표시)', '고정 방식', '확정 마감'],
+    ['AI교실', 'O', '', '확정 필요', '월 16:00'],
+    ['발명공작실', 'O', '', '확정 필요', '월 16:00']
+  ], [160, 60, 300, 90, 90]);
+  addRoomModeColumns_();
 
   // 예전 버전으로 만든 시간칸 탭(시작·끝 열 없음)은 새 기본값으로 바꿉니다
   var oldSlots = ss.getSheetByName(SHEET.SLOTS);
@@ -354,7 +534,8 @@ function setup() {
  * 2026학년도 특별실 시간표 넣기 (관리자가 한 번 실행)
  * - 교실 탭에 없는 교실만 추가합니다. (AI교실·발명공작실은 그대로)
  * - 고정시간표 탭에서 비어 있는 칸만 채웁니다. 이미 적힌 칸은 덮어쓰지 않아요.
- * - 넣은 뒤에도 고정시간표 탭에서 언제든 고치거나 지울 수 있어요.
+ * - 교실 탭 '고정 방식'이 비어 있으면 체육관은 '기본 사용', 나머지는 '확정 필요(월 16:00)'로 적어요.
+ * - 넣은 뒤에도 고정시간표·교실 탭에서 언제든 고치거나 지울 수 있어요.
  */
 var TIMETABLE_2026 = {
   // 교실: { 시간칸: [월, 화, 수, 목, 금] }
@@ -395,17 +576,35 @@ var TIMETABLE_2026 = {
   '발명 동아리실': {} // 고정 시간 없음
 };
 
+var ROOM_MODE_2026 = {
+  '체육관(미소관)': ['기본 사용', ''],
+  'AI교실': ['확정 필요', '월 16:00'],
+  '발명공작실': ['확정 필요', '월 16:00'],
+  '건강체력교실(4층)': ['확정 필요', '월 16:00'],
+  '건강체력교실(5층)': ['확정 필요', '월 16:00'],
+  '독서나눔실': ['확정 필요', '월 16:00'],
+  '컴퓨터실': ['확정 필요', '월 16:00']
+};
+
 function addRooms2026() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var rsh = sheet_(SHEET.ROOMS);
   var fsh = sheet_(SHEET.FIXED);
 
   // 1) 교실 탭: 없는 교실만 아래에 추가
+  addRoomModeColumns_();
   var haveRooms = rsh.getDataRange().getValues().slice(1).map(function (r) { return String(r[0]).trim(); });
   var newRooms = Object.keys(TIMETABLE_2026).filter(function (r) { return haveRooms.indexOf(r) < 0; });
   if (newRooms.length) {
     rsh.getRange(rsh.getLastRow() + 1, 1, newRooms.length, 3).setNumberFormat('@')
       .setValues(newRooms.map(function (r) { return [r, 'O', '']; }));
+  }
+  // 고정 방식이 비어 있는 교실만 기본값을 적음 (체육관은 기본 사용, 잘 안 쓰는 교실은 확정 필요)
+  var rv = rsh.getDataRange().getValues();
+  for (var k = 1; k < rv.length; k++) {
+    var name = String(rv[k][0]).trim();
+    if (!name || String(rv[k][3] || '').trim() || !ROOM_MODE_2026[name]) continue;
+    rsh.getRange(k + 1, 4, 1, 2).setNumberFormat('@').setValues([ROOM_MODE_2026[name]]);
   }
 
   // 2) 고정시간표 탭: 교실×수업 시간칸 줄이 없으면 만들고, 빈 칸만 채움
@@ -437,6 +636,25 @@ function addRooms2026() {
   clearCache();
   ss.toast('교실 ' + newRooms.length + '곳 추가, 고정 칸 ' + filled + '개 입력' +
     (skipped ? ', 이미 다른 값이 있어 건너뛴 칸 ' + skipped + '개' : ''), '특별실 예약', 10);
+}
+
+
+/** 예전 교실 탭에 '고정 방식', '확정 마감' 열 제목이 없으면 붙입니다 (값은 건드리지 않음) */
+function addRoomModeColumns_() {
+  var sh = sheet_(SHEET.ROOMS);
+  if (String(sh.getRange(1, 4).getValue()).trim() === '고정 방식') return;
+  sh.getRange(1, 4, 1, 2).setValues([['고정 방식', '확정 마감']]).setFontWeight('bold').setBackground('#e8eef7');
+  sh.getRange('D:E').setNumberFormat('@');
+  sh.setColumnWidth(4, 90); sh.setColumnWidth(5, 90);
+  sh.getRange(1, 4).setNote("기본 사용: 고정반이 그냥 씀(안 쓰면 양보).\n확정 필요: 다음 주 고정 칸을 마감까지 '사용 확정'해야 유지, 안 하면 풀려서 대기한 반이나 누구나 예약.");
+  sh.getRange(1, 5).setNote("확정 필요 교실의 마감. 사용하는 주의 '앞 주' 요일과 시각. 예: 월 16:00");
+}
+
+function addSettingRow_(key, value, desc) {
+  var sh = sheet_(SHEET.SETTINGS);
+  var keys = sh.getDataRange().getValues().map(function (r) { return String(r[0]).trim(); });
+  if (keys.indexOf(key) >= 0) return;
+  sh.getRange(sh.getLastRow() + 1, 1, 1, 3).setNumberFormat('@').setValues([[key, value, desc]]);
 }
 
 /** 오래된 예약 정리(선택): 기본 1년 지난 기록을 지웁니다. */

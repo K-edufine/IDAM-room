@@ -52,7 +52,7 @@
   .quick { display: inline-flex; gap: 4px; margin-left: 6px; }
   .quick button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
   .skiplist { font-size: 13px; line-height: 1.6; max-height: 180px; overflow-y: auto; }
-  .btn { border: 1px solid var(--line); background: #fff; padding: 7px 12px; border-radius: 8px;
+  .btn { white-space: nowrap; border: 1px solid var(--line); background: #fff; padding: 7px 12px; border-radius: 8px;
          cursor: pointer; font-family: inherit; font-size: 14px; }
   .btn:hover { border-color: var(--accent); }
   .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -82,6 +82,18 @@
   td.fixed .box { background: var(--fixed); color: #4a5561; }
   td.booked .box { background: var(--booked); color: var(--booked-ink); }
   td.yield .box { background: var(--yield); color: var(--yield-ink); }
+  td.pending .box { background: repeating-linear-gradient(135deg, #f5f6f8 0 6px, #eceff3 6px 12px); color: #5b6673;
+                    border: 1px dashed #b7c0ca; }
+  td.pending .wait { color: #9a5b00; font-weight: 600; }
+  .confirmbar { background: #fff8e6; border: 1px solid #f0d9a0; border-radius: 10px; padding: 8px 12px; margin: 0 0 10px;
+                font-size: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .confirmbar b { color: #8a5a00; }
+  .confirmbar .btn { margin-left: auto; }
+  .dl-line { background: #fff8e6; border: 1px solid #f0d9a0; border-radius: 10px; padding: 8px 12px; margin: 0 0 12px; font-size: 14px; }
+  .dl-line.today { background: #ffefd1; font-weight: 600; }
+  .pick { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
+  .pick label { margin: 0; color: var(--ink); display: flex; gap: 6px; align-items: center; font-size: 14px; }
+  select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 15px; font-family: inherit; }
   td.past { cursor: default; }
   td.past .box { opacity: .45; }
   td.past.free .box { color: transparent; }
@@ -159,10 +171,12 @@
     <div class="legend">
       <span><i style="background:var(--free)"></i>비어 있음</span>
       <span><i style="background:var(--fixed)"></i>고정 배정</span>
-      <span><i style="background:var(--yield)"></i>양보됨(예약 가능)</span>
+      <span><i style="background:#eceff3;border-style:dashed"></i>확정 전(대기 가능)</span>
+      <span><i style="background:var(--yield)"></i>양보·풀림(예약 가능)</span>
       <span><i style="background:var(--booked)"></i>예약됨</span>
     </div>
   </div>
+  <div id="confirmBar"></div>
   <div class="wrap" id="grid"><div class="loading">불러오는 중…</div></div>
   </div>
 </main>
@@ -320,7 +334,7 @@ function renderDash(t) {
   else if (cur) line += '지금 <b>' + esc(cur.name) + '</b> <span class="clock">(' + esc(cur.start) + '~' + esc(cur.end) + ')</span>';
   else if (next) line += '쉬는 시간 · 다음은 <b>' + esc(next.name) + '</b> ' + esc(next.start) + ' 시작';
   else line += '오늘 일과가 끝났어요.';
-  var h = '<div class="now-line">' + line + '</div><div class="cards">';
+  var h = '<div class="now-line">' + line + '</div>' + deadlineLine(t.date, now) + '<div class="cards">';
   if (t.weekend) t.rooms = S.init.rooms.map(function (r) { return { room: r, cells: {} }; });
   t.rooms.forEach(function (r) {
     var memo = (S.init.roomMemo || {})[r.room] || '';
@@ -347,10 +361,31 @@ function renderDash(t) {
   h += '</div><p class="notice" style="margin-top:12px">카드를 누르면 그 교실의 주간 예약표로 가요. 1분마다 저절로 새로고침돼요.</p>';
   document.getElementById('dashView').innerHTML = h;
 }
+/* 확정 필요 교실이 있으면 '다음 주 고정 칸 확정 마감' 안내 */
+function deadlineLine(today, now) {
+  var modes = S.init.roomMode || {}, seen = {}, out = '';
+  Object.keys(modes).forEach(function (r) {
+    var m = modes[r]; if (m.mode !== '확정 필요' || !m.deadline) return;
+    var di = '월화수목금토일'.indexOf(m.deadline[0]), tm = m.deadline.slice(2);
+    var dl = addDays(mondayOf2(today), di), week = addDays(mondayOf2(today), 7);
+    if (today + ' ' + now >= dl + ' ' + tm) { dl = addDays(dl, 7); week = addDays(week, 7); }
+    if (m.since && week < m.since) return;
+    var key = dl + ' ' + tm; if (seen[key]) { seen[key].push(r); return; } seen[key] = [r];
+  });
+  Object.keys(seen).sort().forEach(function (k) {
+    var d = k.slice(0, 10), tm = k.slice(11), isToday = d === today;
+    var wd = '월화수목금토일'[(parse(d).getUTCDay() + 6) % 7];
+    out += '<div class="dl-line' + (isToday ? ' today' : '') + '">📌 ' + (isToday ? '오늘 ' + esc(tm) + '까지' : md(d) + '(' + wd + ') ' + esc(tm) + '까지') +
+           ' 다음 주 고정 칸을 확정해 주세요. 확정 안 한 칸은 풀려서 다른 반이 쓸 수 있어요. <span class="clock">(' + esc(seen[k].join(', ')) + ')</span></div>';
+  });
+  return out;
+}
+/* 주말이면 다음 월요일이 아니라 '그 주' 월요일 (마감 계산용) */
+function mondayOf2(d) { return addDays(d, -((parse(d).getUTCDay() + 6) % 7)); }
 function shortText(x) {
   if (x.state === 'booked') return x.who + ' 사용';
   if (x.state === 'fixed') return x.who + ' (고정)';
-  if (x.state === 'yield') return '비어 있음 (' + x.who + ' 양보)';
+  if (x.state === 'yield') return '비어 있음 (' + x.who + (x.released ? ' 미확정' : ' 양보') + ')';
   return '비어 있음';
 }
 function statusBox(c, lbl, weekend) {
@@ -360,7 +395,7 @@ function statusBox(c, lbl, weekend) {
             c.state === 'yield' ? '비어 있음' : '비어 있음';
   if (c.state === 'booked' && lbl !== '지금') big = esc(c.who) + ' 예약';
   var sub = c.state === 'booked' && c.purpose ? esc(c.purpose) :
-            c.state === 'yield' ? esc(c.who) + ' 양보 · 예약 가능' :
+            c.state === 'yield' ? esc(c.who) + (c.released ? ' 확정 안 함' : ' 양보') + ' · 예약 가능' :
             c.state === 'free' ? '예약 가능' : '';
   return '<div class="status ' + c.state + '"><div class="lbl">' + esc(lbl) + '</div><div class="big">' + big + '</div>' +
          (sub ? '<div class="lbl">' + sub + '</div>' : '') + '</div>';
@@ -426,6 +461,12 @@ function load(force) {
 
 /* ---------- 칸 상태 계산 ---------- */
 function cellInfo(date, slot) {
+  var sc = S.week.cells && S.week.cells[date + '|' + slot];
+  if (sc) {   // 서버가 계산한 상태 (확정·대기 규칙 포함)
+    var o = {}; for (var k in sc) o[k] = sc[k];
+    o.date = date; o.slot = slot; o.past = date < S.init.today;
+    return o;
+  }
   var di = S.week.dates.indexOf(date);
   var fixedText = (S.week.fixed[slot] || [])[di] || '';
   var recs = S.week.bookings.filter(function (b) { return b.date === date && b.slot === slot; });
@@ -461,6 +502,58 @@ function renderGrid() {
   });
   h += '</tbody></table>';
   document.getElementById('grid').innerHTML = h;
+  renderConfirmBar();
+}
+
+function pendingCells() {
+  var out = [];
+  S.week.dates.forEach(function (d) {
+    S.init.slots.forEach(function (s) { var c = cellInfo(d, s.name); if (c.state === 'pending') out.push(c); });
+  });
+  return out;
+}
+function dlText(dl) {
+  if (!dl) return '';
+  var d = dl.slice(0, 10), wd = '월화수목금토일'[(parse(d).getUTCDay() + 6) % 7];
+  return md(d) + '(' + wd + ') ' + dl.slice(11);
+}
+function renderConfirmBar() {
+  var el = document.getElementById('confirmBar');
+  if (S.week.mode !== '확정 필요') { el.innerHTML = ''; return; }
+  var p = pendingCells(), dl = S.week.deadlines && S.week.deadlines[S.week.dates[0]];
+  if (!p.length) {
+    var anyFixed = S.week.dates.some(function (d) { return S.init.slots.some(function (s) { return cellInfo(d, s.name).fixedText; }); });
+    el.innerHTML = anyFixed && dl && S.week.now >= dl && S.week.dates[4] >= S.init.today
+      ? '<div class="confirmbar">이 주 고정 칸 확정 마감(' + esc(dlText(dl)) + ')이 지났어요. 확정 안 한 칸은 누구나 예약할 수 있어요.</div>' : '';
+    return;
+  }
+  el.innerHTML = '<div class="confirmbar">이 교실은 <b>확정이 필요한 교실</b>이에요. 이 주 고정 칸은 <b>' + esc(dlText(dl)) +
+    '까지</b> 확정해야 유지되고, 안 하면 풀려요.<button class="btn primary" id="bulkConfirm">우리 반 고정 칸 한 번에 확정</button></div>';
+}
+document.getElementById('confirmBar').addEventListener('click', function (e) {
+  if (e.target.id === 'bulkConfirm') openBulkConfirm();
+});
+function openBulkConfirm(cls) {
+  var p = pendingCells();
+  var classes = []; p.forEach(function (c) { if (classes.indexOf(c.fixedText) < 0) classes.push(c.fixedText); });
+  classes.sort();
+  cls = cls || classes[0];
+  var h = '<h2>' + esc(S.room) + ' · 고정 칸 확정</h2><div class="when">' + md(S.week.dates[0]) + ' ~ ' + md(S.week.dates[4]) +
+          ' · 마감 ' + esc(dlText(S.week.deadlines[S.week.dates[0]])) + '</div>' +
+          '<label>우리 반</label><select id="b-cls">' + classes.map(function (x) {
+            return '<option' + (x === cls ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' +
+          '<label>확정할 칸 (안 쓸 칸은 체크를 빼세요)</label><div class="pick">';
+  p.filter(function (c) { return c.fixedText === cls; }).forEach(function (c) {
+    var di = S.week.dates.indexOf(c.date);
+    h += '<label><input type="checkbox" name="item" value="' + c.date + '|' + esc(c.slot) + '" checked> ' + md(c.date) + ' (' + WD[di] + ') ' + esc(c.slot) +
+         (c.waitRec ? ' <span class="hint">· 대기 ' + esc((c.waitRec.cls ? c.waitRec.cls + ' ' : '') + c.waitRec.name) + '</span>' : '') + '</label>';
+  });
+  h += '</div><div class="row2"><div><label>이름</label><input type="text" id="f-name" maxlength="20"></div>' +
+       '<div><label>비밀번호 4자리</label><input type="password" id="f-pw" inputmode="numeric" maxlength="4"></div></div>' +
+       '<div class="hint">체크를 뺀 칸은 그대로 두면 마감 때 풀려요. 비밀번호는 확정을 취소할 때 써요.</div>' +
+       '<div class="err" id="err"></div><div class="actions"><button class="btn" data-close>닫기</button>' +
+       '<button class="btn primary" id="doBulk">확정하기</button></div>';
+  openModal(h, { bulk: true });
 }
 
 function cellHtml(c) {
@@ -469,8 +562,10 @@ function cellHtml(c) {
     return '<div class="who">' + (b.series ? '<span title="반복 예약">🔁 </span>' : '') + esc(b.cls ? b.cls + ' ' : '') + esc(b.name) + '</div>' +
       (b.purpose ? '<div class="sub">' + esc(b.purpose) + '</div>' : '');
   }
-  if (c.state === 'fixed') return '<div class="who">' + esc(c.fixedText) + '</div><div class="sub">고정</div>';
-  if (c.state === 'yield') return '<div class="who">비어 있음</div><div class="sub">' + esc(c.fixedText) + ' 양보</div>';
+  if (c.state === 'fixed') return '<div class="who">' + esc(c.fixedText) + '</div><div class="sub">' + (c.confirmed ? '고정 · 확정 ✓' : '고정') + '</div>';
+  if (c.state === 'pending') return '<div class="who">' + esc(c.fixedText) + ' 예정</div>' +
+    (c.waitRec ? '<div class="sub wait">대기 ' + esc(c.waitRec.cls || c.waitRec.name) + '</div>' : '<div class="sub">확정 전</div>');
+  if (c.state === 'yield') return '<div class="who">비어 있음</div><div class="sub">' + esc(c.fixedText) + (c.released ? ' 미확정' : ' 양보') + '</div>';
   return c.past ? '' : '+ 예약';
 }
 
@@ -497,13 +592,16 @@ function openCell(c) {
     var b = c.booking;
     h += '<div class="info"><b>' + esc(b.cls) + ' ' + esc(b.name) + '</b> 선생님 예약' +
          (b.purpose ? '<br>용도: ' + esc(b.purpose) : '') +
-         (c.yieldRec ? '<br><span class="hint">' + esc(c.fixedText) + ' 고정 시간을 ' + esc(c.yieldRec.name) + ' 선생님이 양보한 칸이에요.</span>' : '') + '</div>';
+         (b.type === '대기' ? '<br><span class="hint">' + esc(c.fixedText) + ' 고정 칸에 대기했다가 ' + (c.yieldRec ? '양보를 받아' : '확정 마감이 지나') + ' 배정됐어요.</span>' :
+          c.yieldRec ? '<br><span class="hint">' + esc(c.fixedText) + ' 고정 시간을 ' + esc(c.yieldRec.name) + ' 선생님이 양보한 칸이에요.</span>' : '') + '</div>';
     if (b.series) h += '<div class="hint" style="margin-top:6px">🔁 매주 반복 예약이에요.</div>';
     if (!c.past) h += cancelForm(b.id, '예약 취소', false, b.series);
     return openModal(h, c);
   }
+  if (c.state === 'pending') return openPending(c, h);
   if (c.state === 'fixed') {
-    h += '<div class="info"><b>' + esc(c.fixedText) + '</b> 고정 배정 시간이에요.</div>';
+    h += '<div class="info"><b>' + esc(c.fixedText) + '</b> 고정 배정 시간이에요.' +
+         (c.confirmRec ? '<br><span class="hint">' + esc(c.confirmRec.name) + ' 선생님이 사용 확정했어요.</span>' : '') + '</div>';
     if (!c.past) {
       h += '<hr><p style="margin:8px 0 0;font-weight:600">이날 안 쓰시나요? 양보해 주세요</p>' +
            '<div class="hint">양보하면 다른 선생님이 이 시간을 예약할 수 있어요. 이날 하루만 해당돼요.</div>' +
@@ -512,12 +610,15 @@ function openCell(c) {
            '<div><label>비밀번호 4자리</label><input type="password" id="f-pw" inputmode="numeric" maxlength="4"></div></div>' +
            '<div class="err" id="err"></div><div class="actions"><button class="btn" data-close>닫기</button>' +
            '<button class="btn primary" id="doYield">양보하기</button></div>';
+      if (c.confirmRec && c.deadline && S.week.now < c.deadline) h += cancelForm(c.confirmRec.id, '확정 취소', true, false, '확정한 선생님이라면 마감 전까지 확정을 취소할 수 있어요.');
     }
     return openModal(h, c);
   }
   // 비어 있음 또는 양보됨
   if (c.state === 'yield') {
-    h += '<div class="info">' + esc(c.fixedText) + ' 고정 시간을 <b>' + esc(c.yieldRec.name) + '</b> 선생님이 양보했어요. 예약할 수 있어요.</div>';
+    h += '<div class="info">' + (c.released
+      ? esc(c.fixedText) + ' 고정 칸이지만 마감(' + esc(dlText(c.deadline)) + ')까지 확정하지 않아 풀렸어요. 예약할 수 있어요.'
+      : esc(c.fixedText) + ' 고정 시간을 <b>' + esc(c.yieldRec.name) + '</b> 선생님이 양보했어요. 예약할 수 있어요.') + '</div>';
   }
   if (c.past) return openModal(h, c);
   h += '<label>예약할 시간 (여러 개 고를 수 있어요)</label>' + slotChecks(c, available) +
@@ -531,22 +632,50 @@ function openCell(c) {
        '<div class="hint">이미 차 있는 날은 건너뛰고 나머지만 예약해요.</div></div></div>' +
        '<div class="err" id="err"></div><div class="actions"><button class="btn" data-close>닫기</button>' +
        '<button class="btn primary" id="doBook">예약하기</button></div>';
-  if (c.state === 'yield') h += cancelForm(c.yieldRec.id, '양보 철회', true);
+  if (c.state === 'yield' && c.yieldRec) h += cancelForm(c.yieldRec.id, '양보 철회', true);
   openModal(h, c);
 }
 
-function slotChecks(c, ok) {
+/* 확정 전 고정 칸: 고정반은 확정/양보, 다른 반은 대기(1팀) */
+function openPending(c, h) {
+  h += '<div class="info"><b>' + esc(c.fixedText) + '</b> 고정 칸이에요. <b>' + esc(dlText(c.deadline)) + '</b>까지 확정하지 않으면 풀려서 ' +
+       (c.waitRec ? '대기한 반에 배정돼요.' : '누구나 예약할 수 있어요.') + '</div>';
+  h += '<hr><p style="margin:8px 0 0;font-weight:600">' + esc(c.fixedText) + ' 선생님이신가요?</p>' +
+       '<label>함께 처리할 시간</label>' + slotChecks(c, function (x) { return x.state === 'pending' && x.fixedText === c.fixedText; }) +
+       '<div class="row2"><div><label>이름</label><input type="text" id="f-name" maxlength="20"></div>' +
+       '<div><label>비밀번호 4자리</label><input type="password" id="f-pw" inputmode="numeric" maxlength="4"></div></div>' +
+       '<div class="err" id="err"></div><div class="actions">' +
+       '<button class="btn" id="doYield">안 써요(양보)</button><button class="btn primary" id="doConfirm">쓸게요(확정)</button></div>';
+  if (c.waitRec) {
+    var w = c.waitRec;
+    h += '<hr><div class="info">대기: <b>' + esc((w.cls ? w.cls + ' ' : '') + w.name) + '</b> 선생님' + (w.purpose ? ' · ' + esc(w.purpose) : '') +
+         '<br><span class="hint">이 칸은 대기를 1팀만 받아요.</span></div>' +
+         cancelForm(w.id, '대기 취소', true, false, '대기한 선생님이라면 여기서 취소할 수 있어요.');
+  } else {
+    h += '<hr><p style="margin:8px 0 0;font-weight:600">다른 반인데 이 시간을 쓰고 싶나요? 대기를 걸어 두세요</p>' +
+         '<div class="hint">고정반이 마감까지 확정하지 않거나 양보하면 자동으로 예약돼요. 칸마다 1팀만 대기할 수 있어요.</div>' +
+         '<label>대기할 시간</label>' + slotChecks(c, function (x) { return x.state === 'pending' && !x.waitRec; }, 'wslot') +
+         '<div class="row2"><div><label>이름</label><input type="text" id="w-name" maxlength="20" placeholder="홍길동"></div>' +
+         '<div><label>학년반</label><input type="text" id="w-cls" maxlength="20" placeholder="5-2"></div></div>' +
+         '<label>용도 (선택)</label><input type="text" id="w-purpose" maxlength="60">' +
+         '<label>비밀번호 4자리 (취소할 때 써요)</label><input type="password" id="w-pw" inputmode="numeric" maxlength="4">' +
+         '<div class="err" id="werr"></div><div class="actions"><button class="btn primary" id="doWait">대기 걸기</button></div>';
+  }
+  openModal(h, c);
+}
+
+function slotChecks(c, ok, name) {
   var html = '<div class="checks">';
   S.init.slots.forEach(function (s) {
     var x = cellInfo(c.date, s.name);
     if (!ok(x)) return;
-    html += '<label><input type="checkbox" name="slot" value="' + esc(s.name) + '"' + (s.name === c.slot ? ' checked' : '') + '>' + esc(s.name) + '</label>';
+    html += '<label><input type="checkbox" name="' + (name || 'slot') + '" value="' + esc(s.name) + '"' + (s.name === c.slot ? ' checked' : '') + '>' + esc(s.name) + '</label>';
   });
   return html + '</div>';
 }
 
-function cancelForm(id, label, small, series) {
-  return '<hr>' + (small ? '<div class="hint">양보한 선생님이라면 여기서 되돌릴 수 있어요.</div>' : '') +
+function cancelForm(id, label, small, series, hint) {
+  return '<hr>' + (small ? '<div class="hint">' + (hint || '양보한 선생님이라면 여기서 되돌릴 수 있어요.') + '</div>' : '') +
     (series ? '<div class="checks" style="margin-top:6px"><label><input type="checkbox" id="c-all"> 반복 예약 전체 취소 (오늘 이후 모두)</label></div>' : '') +
     '<label>비밀번호 4자리 (관리자 비밀번호도 돼요)</label>' +
     '<div class="row2"><div><input type="password" id="c-pw" maxlength="20"></div>' +
@@ -563,6 +692,7 @@ function openModal(html, c) {
   var first = modal.querySelector('#f-name'); if (first) first.focus();
 }
 function closeModal() { bg.classList.remove('show'); current = null; }
+modal.addEventListener('change', function (e) { if (e.target.id === 'b-cls') openBulkConfirm(e.target.value); });
 bg.addEventListener('click', function (e) { if (e.target === bg || e.target.hasAttribute('data-close')) closeModal(); });
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
 
@@ -582,6 +712,20 @@ modal.addEventListener('click', function (e) {
   }
   if (t.id === 'doYield') submit(t, 'err', 'apiYield', { room: S.room, date: current.date, slots: checked(),
     name: val('f-name'), pw: val('f-pw') }, '양보했어요. 고마워요!');
+  if (t.id === 'doConfirm') {
+    var sl = checked();
+    if (!sl.length) { document.getElementById('err').textContent = '시간을 하나 이상 골라 주세요.'; return; }
+    submit(t, 'err', 'apiConfirm', { room: S.room, cls: current.fixedText, name: val('f-name'), pw: val('f-pw'), slots: sl,
+      items: sl.map(function (x) { return { date: current.date, slot: x }; }) }, '확정했어요');
+  }
+  if (t.id === 'doWait') submit(t, 'werr', 'apiWait', { room: S.room, date: current.date,
+    slots: Array.prototype.map.call(modal.querySelectorAll('input[name=wslot]:checked'), function (x) { return x.value; }),
+    name: val('w-name'), cls: val('w-cls'), purpose: val('w-purpose'), pw: val('w-pw') }, '대기를 걸었어요');
+  if (t.id === 'doBulk') {
+    var items = Array.prototype.map.call(modal.querySelectorAll('input[name=item]:checked'), function (x) {
+      var p = x.value.split('|'); return { date: p[0], slot: p[1] }; });
+    submit(t, 'err', 'apiConfirm', { room: S.room, cls: val('b-cls'), name: val('f-name'), pw: val('f-pw'), slots: items, items: items }, '확정했어요');
+  }
   if (t.id === 'doCancel') {
     if (!val('c-pw')) { document.getElementById('cerr').textContent = '비밀번호를 적어 주세요.'; return; }
     var all = document.getElementById('c-all');
@@ -595,7 +739,7 @@ function submit(btn, errId) {
   var err = document.getElementById(errId);
   var first = args[1];
   if (first && first.slots) {
-    if (!first.slots.length) { err.textContent = '시간을 하나 이상 골라 주세요.'; return; }
+    if (!first.slots.length) { err.textContent = first.items ? '확정할 칸을 하나 이상 골라 주세요.' : '시간을 하나 이상 골라 주세요.'; return; }
     if (!first.name) { err.textContent = '이름을 적어 주세요.'; return; }
     if (!/^\d{4}$/.test(first.pw)) { err.textContent = '비밀번호는 숫자 4자리예요.'; return; }
   }
