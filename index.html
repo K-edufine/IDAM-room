@@ -540,8 +540,9 @@ function loadMy() {
 }
 function myStatus(c) {
   if (c.mode !== '확정 필요') return ['base', c.state === 'yield' ? '양보함' : '기본 사용'];
-  if (c.state === 'pending') return ['pending', '확정 전' + (c.waitRec ? ' · 대기 ' + (c.waitRec.cls || c.waitRec.name) : '')];
-  if (c.state === 'fixed') return ['fixed', '확정 ✓'];
+  var sh = c.shared ? ' · ' + c.fixedText + ' 공동' : '';
+  if (c.state === 'pending') return ['pending', '확정 전' + sh + (c.waitRec ? ' · 대기 ' + (c.waitRec.cls || c.waitRec.name) : '')];
+  if (c.state === 'fixed') return ['fixed', '확정 ✓' + sh];
   if (c.state === 'booked') return ['yield', (c.yieldRec ? '양보함' : '풀림') + ' · ' + (c.booking.cls || c.booking.name) + ' 사용'];
   if (c.state === 'yield') return ['yield', c.released ? '확정 안 해 풀림' : '양보함'];
   return ['free', ''];
@@ -574,7 +575,8 @@ function renderMy() {
          '<div class="err" id="my-err"></div><div class="actions" style="margin-top:8px">' +
          '<button class="btn" id="my-yield">체크한 칸 모두 안 써요(양보)</button>' +
          '<button class="btn primary" id="my-confirm">체크한 칸 모두 쓸게요(확정)</button></div>' +
-         '<div class="hint">이미 확정한 칸도 양보할 수 있어요. 양보하면 대기한 반이 있으면 바로 그 반 예약이 돼요.</div></div>';
+         '<div class="hint">이미 확정한 칸도 양보할 수 있어요. 양보하면 대기한 반이 있으면 바로 그 반 예약이 돼요.' +
+         (d.items.some(function (c) { return c.shared; }) ? '<br>"○학년 공동" 칸은 같은 학년 다른 반도 쓰는 칸이라 확정만 되고, 한꺼번에 양보는 안 돼요.' : '') + '</div></div>';
   }
   b.innerHTML = h;
 }

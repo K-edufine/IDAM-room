@@ -405,11 +405,11 @@ function apiMyClass(cls, monday) {
     slots.forEach(function (s) {
       getRooms_().forEach(function (room) {
         var fx = (getFixed_(room)[s.name] || [])[di] || '';
-        if (!cls || fx !== cls) return;
+        if (!matchCls_(fx, cls)) return;
         var cfg = getRoomCfg_(room);
         var recs = all.filter(function (b) { return b.room === room && b.date === date && b.slot === s.name; });
         var c = publicCell_(resolveCell_(cfg, fx, recs, date, now));
-        c.room = room; c.date = date; c.slot = s.name; c.mode = cfg.mode;
+        c.room = room; c.date = date; c.slot = s.name; c.mode = cfg.mode; c.shared = fx !== cls;
         items.push(c);
       });
     });
@@ -442,7 +442,8 @@ function apiBulk(req) {
       var same = all.filter(function (b) { return b.room === x.room && b.date === x.date && b.slot === x.slot; });
       var c = resolveCell_(cfg, fx, same, x.date, now);
       var why = '';
-      if (fx !== req.cls) why = '우리 반 고정 칸이 아니에요';
+      if (!matchCls_(fx, req.cls)) why = '우리 반 고정 칸이 아니에요';
+      else if (fx !== req.cls && action === 'yield') why = '학년 공동 칸은 다른 반도 쓰니 교실 주간표에서 직접 양보해 주세요';
       else if (cfg.mode !== '확정 필요') why = '기본 사용 교실은 칸을 직접 눌러 주세요';
       else if (action === 'confirm' && c.state !== 'pending') why = c.confirmed ? '이미 확정' : c.released ? '마감이 지나 풀림' : c.yieldRec ? '이미 양보' : '확정할 수 없음';
       else if (action === 'yield' && c.state !== 'pending' && c.state !== 'fixed') why = c.yieldRec ? '이미 양보' : c.released ? '마감이 지나 풀림' : '양보할 수 없음';
@@ -461,6 +462,14 @@ function apiBulk(req) {
     sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setNumberFormat('@').setValues(rows);
     return { ok: true, count: rows.length, skipped: skipped };
   });
+}
+
+/** 고정 칸 글자가 이 반 것인지: '5-2' 그대로, 또는 '5학년'(학년 공동 칸) */
+function matchCls_(fx, cls) {
+  if (!fx || !cls) return false;
+  if (fx === cls) return true;
+  var m = fx.match(/^(\d)학년$/);
+  return !!m && cls.indexOf(m[1] + '-') === 0;
 }
 
 /** 고정시간표에 나오는 반 이름 목록 (5-2, 1학년 등). 동아리 이름 같은 것도 섞일 수 있어요. */
@@ -699,7 +708,13 @@ var TIMETABLE_2026 = {
     '4교시': ['4-1', '', '', '5-1', '6-2'],
     '6교시': ['컴퓨터', '', '컴퓨터', '', '컴퓨터']
   },
-  '발명 동아리실': {} // 고정 시간 없음
+  '발명 동아리실': {}, // 고정 시간 없음
+  // AI교실: 요일별 학년 배정 (월 6학년, 화 4학년, 수 3학년, 목 없음, 금 5학년). 1~6교시 모두.
+  'AI교실': (function () {
+    var day = ['6학년', '4학년', '3학년', '', '5학년'], out = {};
+    ['1교시', '2교시', '3교시', '4교시', '5교시', '6교시'].forEach(function (s) { out[s] = day.slice(); });
+    return out;
+  })()
 };
 
 var ROOM_MODE_2026 = {
