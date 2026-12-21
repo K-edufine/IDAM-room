@@ -397,8 +397,8 @@ function deadlineLine(today, now) {
   Object.keys(modes).forEach(function (r) {
     var m = modes[r]; if (m.mode !== '확정 필요' || !m.deadline) return;
     var di = '월화수목금토일'.indexOf(m.deadline[0]), tm = m.deadline.slice(2);
-    var dl = addDays(mondayOf2(today), di), week = addDays(mondayOf2(today), 7);
-    if (today + ' ' + now >= dl + ' ' + tm) { dl = addDays(dl, 7); week = addDays(week, 7); }
+    var dl = shiftHol(addDays(mondayOf2(today), di)), week = addDays(mondayOf2(today), 7);
+    if (today + ' ' + now >= dl + ' ' + tm) { dl = shiftHol(addDays(mondayOf2(today), di + 7)); week = addDays(week, 7); }
     if (m.since && week < m.since) return;
     var key = dl + ' ' + tm; if (seen[key]) { seen[key].push(r); return; } seen[key] = [r];
   });
@@ -493,6 +493,16 @@ function load(force) {
 /* ---------- 내 반 ---------- */
 var MY = { cls: '', monday: null, data: null };
 try { MY.cls = localStorage.getItem('my-cls') || ''; } catch (e) {}
+/* 마감일이 휴일이거나 주말이면 그 전 평일로 (서버 shiftHoliday_ 와 같은 규칙) */
+function shiftHol(d) {
+  var hol = S.init.holidays || [];
+  for (var i = 0; i < 10; i++) {
+    var wd = parse(d).getUTCDay();
+    if (wd !== 0 && wd !== 6 && hol.indexOf(d) < 0) return d;
+    d = addDays(d, -1);
+  }
+  return d;
+}
 function firstDeadline() {   // 확정 필요 교실의 마감 '금 16:00' 같은 값 (없으면 금 16:00)
   var m = S.init.roomMode || {}, k = Object.keys(m).filter(function (r) { return m[r].mode === '확정 필요' && m[r].deadline; })[0];
   return k ? m[k].deadline : '금 16:00';
@@ -501,7 +511,7 @@ function defaultMyMonday() {
   var dl = firstDeadline(), di = '월화수목금토일'.indexOf(dl[0]), tm = dl.slice(2);
   var mon = mondayOf2(S.init.today), n = kstNow();
   var next = addDays(mon, 7);
-  return (n.date + ' ' + n.hm >= addDays(mon, di) + ' ' + tm) ? addDays(next, 7) : next;
+  return (n.date + ' ' + n.hm >= shiftHol(addDays(mon, di)) + ' ' + tm) ? addDays(next, 7) : next;
 }
 function showMy() {
   S.my = true; S.room = null; renderTabs();

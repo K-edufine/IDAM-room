@@ -18,6 +18,9 @@ var SHEET = {
   BOOKINGS: '예약'
 };
 var DAYS = ['월', '화', '수', '목', '금'];
+// 확정 마감일이 휴일이면 그 전 평일로 당깁니다. 설정 탭 '휴일'에서 고쳐요.
+var HOLIDAYS_DEFAULT_ = '2026-12-25, 2027-01-01';
+var HOLIDAYS_DESC_ = '이 날짜가 확정 마감일이면 마감을 그 전 평일로 당겨요. 쉼표로 구분(예: 2026-12-25, 2027-01-01)';
 var TZ = 'Asia/Seoul';
 var BOOKING_HEADER = ['ID', '교실', '날짜', '시간칸', '종류', '이름', '학년반', '용도', '비밀번호(암호화)', '등록시각', '반복묶음'];
 
@@ -115,6 +118,7 @@ function apiInit() {
     roomMemo: getRoomMemo_(),
     roomMode: getRoomModes_(),
     classes: getClasses_(),
+    holidays: getHolidays_(),
     slots: getSlots_(),
     today: todayStr_()
   };
@@ -523,7 +527,21 @@ function publicCell_(c) {
 function deadlineOf_(cfg, date) {
   if (cfg.mode !== '확정 필요') return '';
   var start = addDays_(mondayOf_(date), -7);
-  return addDays_(start, cfg.dlDay) + ' ' + cfg.dlTime;
+  return shiftHoliday_(addDays_(start, cfg.dlDay), cfg.holidays) + ' ' + cfg.dlTime;
+}
+
+/** 마감일이 휴일(설정 탭 '휴일')이거나 주말이면 그 전 평일로 당깁니다 */
+function shiftHoliday_(d, holidays) {
+  for (var i = 0; i < 10; i++) {
+    var p = d.split('-').map(Number), wd = new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();
+    if (wd !== 0 && wd !== 6 && (holidays || []).indexOf(d) < 0) return d;
+    d = addDays_(d, -1);
+  }
+  return d;
+}
+
+function getHolidays_() {
+  return (getSetting_('휴일').match(/\d{4}-\d{2}-\d{2}/g) || []);
 }
 
 function nowStr_() {
@@ -534,7 +552,7 @@ function nowStr_() {
 function getRoomCfg_(room) {
   var since = getSetting_('확정 방식 시작일');
   since = /^\d{4}-\d{2}-\d{2}$/.test(since) ? since : '0000-00-00';
-  var cfg = { mode: '기본 사용', dlDay: 4, dlTime: '16:00', since: since };
+  var cfg = { mode: '기본 사용', dlDay: 4, dlTime: '16:00', since: since, holidays: getHolidays_() };
   var v = table_(SHEET.ROOMS);
   if (!v) return cfg;
   for (var i = 1; i < v.length; i++) {
@@ -568,8 +586,10 @@ function setup() {
     ['학교 이름', '이담초', '화면 위에 나오는 이름'],
     ['관리자 비밀번호', 'admin1234', '이 비밀번호로 누구의 예약이든 취소할 수 있어요. 꼭 바꿔 주세요.'],
     ['안내 문구', '빈 칸을 누르면 예약돼요. 고정 시간을 안 쓰면 눌러서 양보해 주세요.', '화면 위에 작게 나오는 안내'],
-    ['확정 방식 시작일', '', "이 날짜(예: 2027-03-02)부터 '확정 필요' 교실 규칙을 적용. 비우면 바로 적용"]
+    ['확정 방식 시작일', '', "이 날짜(예: 2027-03-02)부터 '확정 필요' 교실 규칙을 적용. 비우면 바로 적용"],
+    ['휴일', HOLIDAYS_DEFAULT_, HOLIDAYS_DESC_]
   ], [140, 220, 420]);
+  addSettingRow_('휴일', HOLIDAYS_DEFAULT_, HOLIDAYS_DESC_);
   addSettingRow_('확정 방식 시작일', '', "이 날짜(예: 2027-03-02)부터 '확정 필요' 교실 규칙을 적용. 비우면 바로 적용");
 
   makeSheet_(SHEET.ROOMS, [
@@ -699,6 +719,8 @@ function addRooms2026() {
 
   // 1) 교실 탭: 없는 교실만 아래에 추가
   addRoomModeColumns_();
+  addSettingRow_('확정 방식 시작일', '', "이 날짜(예: 2027-03-02)부터 '확정 필요' 교실 규칙을 적용. 비우면 바로 적용");
+  addSettingRow_('휴일', HOLIDAYS_DEFAULT_, HOLIDAYS_DESC_);
   var haveRooms = rsh.getDataRange().getValues().slice(1).map(function (r) { return String(r[0]).trim(); });
   var newRooms = Object.keys(TIMETABLE_2026).filter(function (r) { return haveRooms.indexOf(r) < 0; });
   if (newRooms.length) {
